@@ -832,6 +832,7 @@ class ExternalPipelineMixin:
             cache_hits = 0
             stale_cache_entries = 0
             other_account = 0
+            missing_illustrations = 0
             if use_cache:
                 for selected_index, chapter in enumerate(selected):
                     cache_key = ExternalPipelineMixin._external_cache_chapter_key(
@@ -856,6 +857,9 @@ class ExternalPipelineMixin:
                         # chapter is read again (auto purchase finds the profile that has it open).
                         other_account += 1
                         continue
+                    if ExternalPipelineMixin._kpage_cached_without_illustration(self, chapter, cached):
+                        missing_illustrations += 1
+                        continue
                     if isinstance(cached, dict):
                         if cache_images:
                             ExternalPipelineMixin._cache_external_result_images(
@@ -875,6 +879,9 @@ class ExternalPipelineMixin:
                 if other_account:
                     self._log(f"{other_account} cached chapter(s) were saved with another account's sign-in "
                               "and are locked for this one; reading them again.")
+                if missing_illustrations:
+                    self._log(f"{missing_illustrations} cached chapter(s) were saved without their illustrations "
+                              "or maps; reading them again.")
                 if cache_hits:
                     self._log(
                         f"Cache hits: {cache_hits}; "
@@ -2002,6 +2009,23 @@ class ExternalPipelineMixin:
         from noveldb.core.images import _max_width_value
 
         return _max_width_value(getattr(getattr(self, "_parent_gui", None), "var_image_max_width", None))
+
+    # The marks kpage's episode list puts on a chapter that has an illustration (삽화) or a map (지도).
+    _KPAGE_ILLUSTRATION_MARKS = ("삽화", "지도")
+
+    def _kpage_cached_without_illustration(self, chapter, cached):
+        """True for a cached kpage chapter the episode list marks as illustrated but whose saved copy has
+        no image: it was saved by a build that read only a text chapter's words (before ND130), and the
+        copy kept coming back without the picture. Only a chapter this account can open now is read
+        again, so a rental that has since run out keeps its saved text (and nothing is bought)."""
+        if not isinstance(cached, dict) or not (getattr(self, "_book_data", None) or {}).get("_kpage"):
+            return False
+        names = f"{chapter.get('name') or ''} {chapter.get('fullName') or ''}"
+        if not any(mark in names for mark in ExternalPipelineMixin._KPAGE_ILLUSTRATION_MARKS):
+            return False
+        if cached.get("images") or "<img" in str(cached.get("contentHtml") or ""):
+            return False
+        return not (chapter.get("isVIP") or chapter.get("isPaid")) or bool(chapter.get("isAccessible"))
 
     def _unstitched_chapter(self, chapter, text):
         """True for a kpage novel chapter: text with the occasional inline illustration (삽화) or map

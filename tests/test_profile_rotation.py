@@ -160,6 +160,55 @@ def test_a_chapter_saved_with_another_accounts_sign_in_is_read_again(tmp_path):
     assert len(fetched) == 2
 
 
+def test_an_illustrated_chapter_saved_without_its_picture_is_read_again(tmp_path):
+    """kpage text chapters cached before ND130 kept only their words: an episode the list marks
+    (삽화)/(지도) came back from the cache without its illustration or map, download after download."""
+    import json
+
+    from tests.test_external_dialog_mpia import Setting, make_download_dialog
+
+    path = tmp_path / "book.json"
+    fetched = []
+    image = [{"url": "https://test.invalid/map127.jpg", "name": "map127.jpg"}]
+
+    def fetch(batch, *, success_callback, **options):
+        fetched.append([chapter["id"] for chapter in batch])
+        result = {"chapterName": "127", "contentText": "text",
+                  "contentHtml": '<p>text</p><img class="kpage-inline-image" src="https://test.invalid/map127.jpg"/>',
+                  "images": image}
+        success_callback(0, result)
+        return [result]
+
+    def download(name, locked=False):
+        job = make_download_dialog(SimpleNamespace(_context=True, parse_chapter_batch=fetch), {"_kpage": True})
+        job._var_use_cache = Setting(True)
+        job._external_cache_path = lambda: str(path)
+        chapter = {"id": "1", "name": name, "isVIP": locked, "isPaid": locked, "isAccessible": False}
+        results = ExternalPipelineMixin._do_download(job, [chapter], 0, 1, 0, num_threads=2)
+        return results, " ".join(str(call.args[0]) for call in job._log.call_args_list)
+
+    def save_old_copy():
+        # What a build before ND130 saved: the chapter's words only.
+        for leftover in tmp_path.iterdir():
+            leftover.unlink()
+        key = ExternalPipelineMixin._external_cache_chapter_key({"id": "1"}, 0)
+        old = {"chapterName": "127", "contentText": "text", "contentHtml": "<p>text</p>"}
+        path.write_text(json.dumps({"chapters": {key: old}}), encoding="utf-8")
+        fetched.clear()
+
+    save_old_copy()
+    _, lines = download("127화 (지도)")
+    assert fetched == [["1"]] and "without their illustrations" in lines
+    _, lines = download("127화 (지도)")
+    assert fetched == [["1"]] and "without their illustrations" not in lines  # the new copy has its map
+
+    # A chapter the list does not mark, or a paid one this account no longer has open, keeps its copy.
+    save_old_copy()
+    download("127화")
+    download("127화 (지도)", locked=True)
+    assert fetched == []
+
+
 def test_a_saved_chapter_whose_image_addresses_ran_out_is_read_again():
     expired = ExternalPipelineMixin._cached_image_addresses_expired
     image = "https://img.example.com/1.jpg?kid=a&amp;expires={}&amp;signature=b".format
