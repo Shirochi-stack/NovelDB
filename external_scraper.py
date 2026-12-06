@@ -5880,6 +5880,7 @@ class ExternalScraper(SiteEnginesMixin):
             or self._book_data.get('_qdn_global')
             or self._book_data.get('_mpia')
             or self._book_data.get('_npia')
+            or self._book_data.get('_bkr')
             or self._book_data.get('_69shuba')
             or self._book_data.get('_1qxs')
             or self._book_data.get('_jara')
@@ -23233,6 +23234,10 @@ async (items) => {
                     data = self._script_parse_book(engine, url)
             if data and data.get('chapters'):
                 return data
+            if engine == ENGINE_NATIVE and self._is_bkr(url):
+                # The legacy rule accepts navigation and comments as a book.
+                self.log('[BKR] Could not verify the episode list. Stopping to avoid an empty export.')
+                return None
             if data and fallback is None:
                 fallback = data
             if self.abort_reason:
@@ -23377,8 +23382,248 @@ async (items) => {
     def _webtoons_parse_book(self, url):
         return self._python_parse_book("webtoons", url)
 
+    @staticmethod
+    def _is_bkr(url):
+        host = (urllib.parse.urlsplit(url).hostname or '').rstrip('.')
+        return host == '\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com' or host.endswith('.\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com')
+
+    # Reader selectors and pagination adapted from Razure's v1.8.0 userscript.
+    _BKR_TOC = r"""() => {
+            const base = decodeURIComponent(location.pathname).replace(/\/+$/, '') + '/';
+            const rows = new Map();
+            const links = document.querySelectorAll('a.ep-a[href]');
+            for (const a of links.length ? links : document.querySelectorAll('a[href*="-ep-"]')) {
+                let path;
+                try { path = decodeURIComponent(a.pathname); } catch { continue; }
+                if (a.origin !== location.origin || !path.startsWith(base)) continue;
+                const slug = path.slice(base.length).replace(/\/$/, '');
+                if (!/^\d+-ep-[\w-]+$/.test(slug) || rows.has(slug)) continue;
+                const name = a.textContent.replace(/\s+/g, ' ').replace(/\d{4}-\d\d-\d\d.*$/, '').trim();
+                const num = Number(name.match(/^(\d+)\s*화/)?.[1]);
+                rows.set(slug, {url:a.origin+a.pathname+a.search, name:name || (num ? num+'화' : slug),
+                                num:num || null, isVIP:false, isPaid:false});
+            }
+            const section = document.querySelector('section:has(ul.ep-chunk), section:has(a.ep-a)');
+            const total = (section || document.body).textContent.match(/총\s*([\d,]+)\s*화/);
+            const title = document.querySelector('h1')?.innerText.trim() ||
+                document.querySelector('meta[property="og:title"]')?.content || document.title;
+            const cover = Array.from(document.images).find(i => i.alt.trim() === title &&
+                i.src.includes('/storage/') && !i.src.includes('/storage/banners/'));
+            return {bookname:title, coverUrl:cover?.src || '',
+                    author:document.querySelector('meta[name="author"]')?.content ||
+                        document.querySelector('h1')?.parentElement.nextElementSibling
+                            ?.querySelector('span:not(.border)')?.textContent.trim() || 'Unknown',
+                    total:total ? Number(total[1].replace(/,/g,'')) : 0, chapters:[...rows.values()]};
+        }"""
+    _BKR_MORE = r"""skip => {
+            for (const el of document.querySelectorAll('button,a,[role="button"],span,div')) {
+                if (el.children.length && !el.matches('button,a,[role="button"]')) continue;
+                const label = el.textContent.replace(/\s+/g,' ').trim().match(/(이전|다음) 회차 더 보기/)?.[0];
+                if (!label || skip.includes(label) || !el.getClientRects().length ||
+                    el.closest(':disabled,[aria-disabled="true"]')) continue;
+                const link = el.closest('a');
+                if (link) link.addEventListener('click', e => e.preventDefault(), {once:true});
+                el.click();
+                return label;
+            }
+            return '';
+        }"""
+    _BKR_READ = r"""() => {
+        const root = document.querySelector('article.novel-reader, .novel-reader-wrap article, .novel-reader, #novel_content, .novel-content, .novel_content, .chapter-content, .episode-content');
+        if (!root) return [];
+        const copy = root.cloneNode(true);
+        copy.querySelectorAll('script,style,noscript,button,iframe,ins,nav,header,aside,footer,details,section,form,[hidden],[class*="banner"],[class*="comment"],[class*="series-card"]')
+            .forEach(n => n.remove());
+        copy.querySelectorAll('br').forEach(n => n.replaceWith('\n'));
+        const parts = [];
+        for (const node of copy.querySelectorAll('p,img')) {
+            if (node.tagName === 'IMG') {
+                const src = node.getAttribute('data-src') || node.getAttribute('src');
+                if (src && /^https?:/.test(new URL(src, location.href).protocol))
+                    parts.push({url:new URL(src, location.href).href});
+                continue;
+            }
+            const text = node.textContent.replace(/[\u200B-\u200F\u202A-\u202F\u2060-\u2069\uFEFF\u00AD]/g,'')
+                .replace(/[\u2028\u2029]/g,'\n').replace(/\u00a0/g,' ').trim();
+            if (text && !text.includes('댓글을 불러오는 중') && !text.startsWith('이 작품은 구글에서')) parts.push({text});
+        }
+        return parts;
+    }"""
+
+    @staticmethod
+    def _bkr_valid_prose(text):
+        # A decoy can be thousands of Hangul syllables with almost no common
+        # particles or endings. Character counts alone accept these pages.
+        from noveldb.core.engines.generic import scrambled_hangul
+
+        return len(re.findall(r'[가-힣]', text)) >= 50 and not scrambled_hangul(text)
+
+    def _bkr_build_chapter(self, name, parts):
+        text = '\n\n'.join(part['text'] for part in parts if part.get('text'))
+        if not self._bkr_valid_prose(text):
+            return None
+        cover = urllib.parse.urlsplit((self._book_data or {}).get('coverUrl') or '').path
+        images, body, seen = [], [], set()
+        for part in parts:
+            if 'text' in part:
+                body.append('<p>' + html.escape(part['text']).replace('\n', '<br/>') + '</p>')
+            elif part.get('url'):
+                src = part['url']
+                if src in seen or urllib.parse.urlsplit(src).path == cover:
+                    continue
+                seen.add(src)
+                images.append({'url': src})
+                body.append(f'<img src="{html.escape(src, quote=True)}" alt="" />')
+        return dict(chapterName=name, sourceChapterName=name, contentText=text,
+                    contentHtml='\n'.join(body), images=images, _bkrProse=True)
+
+    def _bkr_parse_book(self, url):
+        if not self._open_book_page(url):
+            return None
+        page = self._page
+        if not self._is_bkr(page.url):
+            return None
+        try:
+            page.wait_for_selector('a[href*="-ep-"]', state='attached', timeout=10000)
+            book = page.evaluate(self._BKR_TOC)
+            rows = {}
+            stalled = []
+            for _ in range(300):
+                if self._stop_requested:
+                    return None
+                rows.update((ch['url'], ch) for ch in book['chapters'])
+                if book['total'] and len(rows) >= book['total']:
+                    break
+                label = page.evaluate(self._BKR_MORE, stalled)
+                if not label:
+                    break
+                for _ in range(40):
+                    if self._stop_requested:
+                        return None
+                    page.wait_for_timeout(250)
+                    book = page.evaluate(self._BKR_TOC)
+                    if any(ch['url'] not in rows for ch in book['chapters']):
+                        stalled.clear()
+                        break
+                else:
+                    stalled.append(label)
+            rows.update((ch['url'], ch) for ch in book['chapters'])
+        except Exception as exc:
+            self.log(f'[BKR] Could not read episode list: {exc}')
+            return None
+        if not rows:
+            return None
+        total = book.pop('total')
+        if total and len(rows) < total:
+            self.log(f'[BKR] Incomplete episode list ({len(rows)}/{total}).')
+        # Follow the site's sequence. Extras restart their numbering and the
+        # numeric suffix of a link can be a database ID, not an episode number.
+        chapters = book['chapters'] if len(book['chapters']) == len(rows) else list(rows.values())
+        numbers = [ch['num'] for ch in chapters if ch['num'] is not None]
+        if len(numbers) > 1 and numbers[0] > numbers[-1]:
+            chapters.reverse()
+        for ch in chapters:
+            ch.pop('num')
+            ch['fullName'] = ch['name']
+        book.update(chapters=chapters, chapterCount=len(chapters), bookUrl=page.url,
+                    language='ko', _bkr=True)
+        self._book_data, self._book_url = book, page.url
+        self.log(f"[BKR] {book['bookname']} — {len(chapters)} episodes")
+        return book
+
+    @staticmethod
+    def _bkr_reader_request(route):
+        # Fallback for browser adapters without a Chromium session.
+        headers = route.request.headers
+        ua = headers.get('user-agent', '')
+        if 'HeadlessChrome/' in ua:
+            return route.fallback(headers={**headers, 'user-agent': ua.replace('HeadlessChrome/', 'Chrome/')})
+        return route.fallback()
+
+    @timed_chapter
+    def _bkr_parse_chapter(self, url, name, page=None):
+        if not self._is_bkr(url):
+            return None
+        if '본문 미확보' in name:
+            self.log(f'[BKR] {name}: marked unavailable by the site.')
+            return {'chapterName': name, '_locked': True}
+        while time.monotonic() < getattr(self, '_bkr_retry_at', 0):
+            if self._stop_requested:
+                return None
+            time.sleep(0.2)
+        target = page or self._page
+        origin = urllib.parse.urlsplit(url)
+        pattern = f'{origin.scheme}://{origin.netloc}/**'
+        handler = self._bkr_reader_request
+        routed = False
+        session = None
+        try:
+            # The bundled headless shell advertises HeadlessChrome in client
+            # hints even when the profile already has a normal User-Agent.
+            # Set both consistently for this tab before the document loads.
+            try:
+                ua = target.evaluate('navigator.userAgent')
+                session = target.context.new_cdp_session(target)
+                session.send('Network.setUserAgentOverride', {
+                    'userAgent': ua.replace('HeadlessChrome/', 'Chrome/'),
+                })
+            except Exception as exc:
+                if session is not None:
+                    try:
+                        session.detach()
+                    except Exception:
+                        pass
+                    session = None
+                self.log(f'[BKR] Browser identity fallback: {exc}')
+            if session is None and hasattr(target, 'route') and hasattr(target, 'unroute'):
+                target.route(pattern, handler)
+                routed = True
+            response = target.goto(url, wait_until='domcontentloaded', timeout=_page_ms(30000))
+            if response and not response.ok:
+                if response.status == 429:
+                    delay = response.headers.get('retry-after', '')
+                    seconds = min(300, int(delay)) if delay.isdigit() else 60
+                    self._bkr_retry_at = time.monotonic() + seconds
+                    self.log(f'[BKR] Rate limited. Waiting {seconds}s before the next request.')
+                self.log(f'[BKR] {name}: HTTP {response.status}')
+                return None
+            if (not self._is_bkr(target.url) or
+                    urllib.parse.unquote(urllib.parse.urlsplit(target.url).path).rstrip('/') !=
+                    urllib.parse.unquote(urllib.parse.urlsplit(url).path).rstrip('/')):
+                self.log(f'[BKR] {name}: redirected away from the episode.')
+                return None
+            previous = None
+            for _ in range(32):
+                if self._stop_requested:
+                    return None
+                parts = target.evaluate(self._BKR_READ)
+                if parts and parts == previous:
+                    chapter = self._bkr_build_chapter(name, parts)
+                    if chapter:
+                        return chapter
+                previous = parts
+                target.wait_for_timeout(300)
+            reason = 'unreadable reader text' if any(p.get('text') for p in previous or []) else 'empty reader'
+            self.log(f'[BKR] {name}: {reason} after waiting for the chapter; retry needed.')
+        except Exception as exc:
+            self.log(f'[BKR] {name}: {exc}')
+        finally:
+            if session is not None:
+                try:
+                    session.detach()
+                except Exception as exc:
+                    self.log(f'[BKR] Could not detach reader session: {exc}')
+            if routed:
+                try:
+                    target.unroute(pattern, handler)
+                except Exception as exc:
+                    self.log(f'[BKR] Could not remove reader route: {exc}')
+        return None
+
     def _native_book_parser(self, url):
         """(log line, parse function) of the built-in scraper for ``url``, or None."""
+        if self._is_bkr(url):
+            return ('[BKR] Using the built-in reader.', self._bkr_parse_book)
         if self.is_comix(url):
             return ("[Comix] Using the built-in scraper.", self._comix_parse_book)
         if self.is_mangak(url):
@@ -23813,6 +24058,13 @@ async (items) => {
             self.abort_reason = site_optouts.MESSAGE
             return None
 
+        if self._book_data and self._book_data.get('_bkr'):
+            result = self._bkr_parse_chapter(
+                chapter_info['url'], chapter_info.get('fullName') or chapter_info.get('name', ''), page)
+            if not self._stop_requested:
+                self._sleep_interval(interval, interval_max)
+            return result
+
         if self._book_data and self._book_data.get('_kobo'):
             return self._kobo_parse_chapter(
                 chapter_info.get('url', ''),
@@ -24128,6 +24380,15 @@ async (items) => {
                 success_callback(index, result)
             except Exception:
                 pass
+
+        if self._book_data and self._book_data.get('_bkr'):
+            results = [None] * len(batch_info)
+            for i, chapter in enumerate(batch_info):
+                if self._stop_requested or self.abort_reason:
+                    break
+                results[i] = self.parse_chapter(i, chapter, interval, interval_max=interval_max)
+                report_success(i, results[i])
+            return results
 
         if (
             self._book_data

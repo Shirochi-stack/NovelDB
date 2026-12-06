@@ -227,6 +227,8 @@ class ImageSettings:
     cover_quality: int = 90
     cover_format: str = "JPEG"
     compression_workers: int = 1
+    skip_chapter_images: bool = False
+    skip_images_all_sites: bool = False
     save_image_urls_only: bool = False
 
 

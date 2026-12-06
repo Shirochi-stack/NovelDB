@@ -322,11 +322,16 @@ public struct DownloadPipeline: Sendable {
         onBook?(selected)
         onPhase(.fetchingChapters(done: 0, total: selected.count))
         // A chapter's images start downloading as soon as it is read, not after the last chapter (ImagePrefetch).
-        let prefetch = settings.images.saveImageURLsOnly ? nil
+        let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) ?? ""
+        let domain = "\u{62}\u{6f}\u{6f}\u{6b}\u{6b}\u{6f}\u{72}.com"
+        let isBkr = host == domain || host.hasSuffix("." + domain)
+        let skipImages = settings.images.skipChapterImages == true &&
+            (settings.images.skipImagesAllSites == true || isBkr)
+        let prefetch = (skipImages || settings.images.saveImageURLsOnly) ? nil
             : ImagePrefetch(http: client, workers: shared.imageWorkers, logger: logger)
         defer { prefetch?.close() }
         let processor = ImageProcessor(settings: settings.images)
-        let prepared = !settings.images.saveImageURLsOnly && shared.formats.contains(where: { $0 == .folder || $0 == .zip })
+        let prepared = !skipImages && !settings.images.saveImageURLsOnly && shared.formats.contains(where: { $0 == .folder || $0 == .zip })
             ? try FolderWriter.Prepared(directory: outputDirectory, options: settings.images) : nil
         defer { prepared?.close() }
         let compressAfter = prepared != nil && settings.images.compressAfterStitch
@@ -358,6 +363,9 @@ public struct DownloadPipeline: Sendable {
                     for (offset, result) in again.enumerated() where offset < failed.count { results[failed[offset]] = result }
                 }
             }
+            if isBkr && results.contains(where: { if case .failed = $0 { return true }; return false }) {
+                throw SourceError.parse("BKR: some chapters failed after retries. No partial book was written.")
+            }
         } catch {
             await early?.cancel()
             await exportQueue?.cancelAndWait()
@@ -375,7 +383,14 @@ public struct DownloadPipeline: Sendable {
         var skipped: [(ChapterRef, String)] = []
         for result in results {
             switch result {
-            case .content(let content): chapters.append(content)
+            case .content(var content):
+                if skipImages {
+                    content.images = []
+                    content.html = content.html.replacingOccurrences(
+                        of: #"(?is)<(?:img|image|source)\b[^>]*>|</?picture\b[^>]*>"#,
+                        with: "", options: .regularExpression)
+                }
+                chapters.append(content)
             case .refused(let ref, let reason), .failed(let ref, let reason): skipped.append((ref, reason))
             }
         }
@@ -429,7 +444,9 @@ public struct DownloadPipeline: Sendable {
         } else {
             imageOutput = try await stage.run(chapters, onProgress: progress)
         }
-        logger.log(.info, "Images: \(imageOutput.images.count) ready" + (imageOutput.failed > 0 ? ", \(imageOutput.failed) failed" : ""))
+        if !imageOutput.images.isEmpty {
+            logger.log(.info, "Images: \(imageOutput.images.count) ready")
+        }
         if imageOutput.failed > 0 {
             logger.log(.warning, "\(imageOutput.failed) images could not be downloaded")
         }

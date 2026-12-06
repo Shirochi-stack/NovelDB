@@ -276,6 +276,8 @@ def import_config(c: dict, base: Optional[AppSettings] = None) -> AppSettings:
         stitch_images=_first_bool(c, "stitch_images", i.stitch_images),
         stitch_height=i.stitch_height if stitch_height is None else min(32_000, max(0, stitch_height)),
         stitch_chapter_folders=_first_bool(c, "stitch_chapter_folders", i.stitch_chapter_folders),
+        skip_chapter_images=_first_bool(c, "skip_chapter_images", i.skip_chapter_images),
+        skip_images_all_sites=_first_bool(c, "skip_images_all_sites", i.skip_images_all_sites),
         save_image_urls_only=_first_bool(c, "save_image_urls_only", i.save_image_urls_only),
     )
 
@@ -572,6 +574,8 @@ def export_config(s: AppSettings, existing: Optional[dict] = None, include_secre
     c["stitch_images"] = i.stitch_images
     c["stitch_height"] = i.stitch_height
     c["stitch_chapter_folders"] = i.stitch_chapter_folders
+    c["skip_chapter_images"] = i.skip_chapter_images
+    c["skip_images_all_sites"] = i.skip_images_all_sites
     c["save_image_urls_only"] = i.save_image_urls_only
 
     t = s.text

@@ -425,6 +425,8 @@ class NpiaPipelineMixin:
 
         # Cache setup (loaded early so metadata can be cached too)
         use_cache = self.var_use_cache.get()
+        skip_images = bool(getattr(self, 'var_skip_chapter_images', None)
+                           and self.var_skip_chapter_images.get() and self.var_skip_images_all_sites.get())
         cache_images = use_cache and self.var_cache_images.get()
         cache_data = {}
         checkpoint = None
@@ -982,7 +984,7 @@ table, th, td {
                             continue
 
                         # Full cache hit (html + images stored) — skip all processing
-                        if cache_images and _has_full_cache(entry):
+                        if cache_images and not skip_images and _has_full_cache(entry):
                             cached_html = entry['html']
                             cached_imgs = [
                                 (name, base64.b64decode(b64))
@@ -1045,6 +1047,7 @@ table, th, td {
                 static_only=static_only,
                 image_max_width=image_max_width,
                 save_image_urls_only=save_image_urls_only,
+                skip_images=skip_images,
                 strip_leading_spaces=strip_leading_spaces,
                 remove_newlines=remove_newlines,
                 max_retries=max_retries,
@@ -1063,7 +1066,7 @@ table, th, td {
             chap = selected_total[idx]
             try:
                 _idx, content_json, hb, imgs, img_fails = future.result()
-                if cache_images and img_fails == 0:
+                if cache_images and not skip_images and img_fails == 0:
                     save_checkpoint(chap['id'], {
                         'json': content_json,
                         'html': hb,

@@ -45,6 +45,7 @@ internal object OutputSupport {
     fun displayTitle(ref: ChapterRef, numbered: Boolean): String = when {
         ref.isNotice -> ref.title
         ref.title.isEmpty() -> "Chapter ${ref.index}"
+        numbered && Regex("""^\s*\d+\s*화(?:\s|$)""").containsMatchIn(ref.title) -> ref.title
         numbered -> "${ref.index}. ${ref.title}"
         else -> ref.title
     }

@@ -89,6 +89,25 @@ class _OutputStopped(BaseException):
 class ExternalPipelineMixin:
     """External-source downloads: fetch, download, batch, cache and output."""
 
+    def _skip_chapter_images(self):
+        enabled = getattr(self, '_var_skip_chapter_images', None)
+        if not enabled or not enabled.get():
+            return False
+        all_sites = getattr(self, '_var_skip_images_all_sites', None)
+        book = getattr(self, '_book_data', None) or {}
+        url = book.get('bookUrl') or getattr(getattr(self, '_scraper', None), '_book_url', '')
+        return bool((all_sites and all_sites.get()) or book.get('_bkr') or ExternalScraper._is_bkr(url or ''))
+
+    @staticmethod
+    def _without_chapter_images(chapter):
+        if not chapter or chapter.get('_locked'):
+            return chapter
+        clean = dict(chapter, images=[])
+        for key in ('contentHtml', 'contentText'):
+            if clean.get(key):
+                clean[key] = re.sub(r'(?is)<(?:img|image|source)\b[^>]*>|</?picture\b[^>]*>', '', clean[key])
+        return clean
+
     def _offer_read_chapter(self, index, data):
         """A chapter that was just read: its images start downloading (`ImageLookahead`) and, for a
         Folder or ZIP output, it is written and stitched as soon as they are in (`EarlyChapters`)."""
@@ -105,6 +124,8 @@ class ExternalPipelineMixin:
         events = getattr(self, "events", None)
         if events is None:
             return
+        if ExternalPipelineMixin._skip_chapter_images(self):
+            data = ExternalPipelineMixin._without_chapter_images(data)
         body = ""
         if data and not data.get("_locked"):
             body = data.get("contentHtml") or '<div style="white-space:pre-wrap">' + html.escape(data.get("contentText") or "") + '</div>'
@@ -772,7 +793,7 @@ class ExternalPipelineMixin:
                 and not is_kobo_desktop
             )
             cache_images = bool(
-                use_cache and image_cache_variable
+                use_cache and not ExternalPipelineMixin._skip_chapter_images(self) and image_cache_variable
                 and image_cache_variable.get()
             )
             if use_cache:
@@ -841,6 +862,8 @@ class ExternalPipelineMixin:
                     cached = cache_entries.get(cache_key)
                     if cached is not None and (
                         not ExternalPipelineMixin._external_cacheable(cached)
+                        or ((self._book_data or {}).get('_bkr') and
+                            (not cached.get('_bkrProse') or not ExternalScraper._bkr_valid_prose(cached.get('contentText') or '')))
                         or (is_kobo and not cache_images)
                         or ExternalPipelineMixin._cached_image_addresses_expired(cached)
                     ):
@@ -1573,7 +1596,8 @@ class ExternalPipelineMixin:
             # (A host that does not say its formats, as a test stand-in, gets neither.)
             selected = getattr(self, "_active_output_formats", None) or (
                 self._selected_output_formats() if hasattr(self, "_selected_output_formats") else ())
-            formats = () if own_way else selected
+            skip_images = ExternalPipelineMixin._skip_chapter_images(self)
+            formats = () if own_way or skip_images else selected
             if (any(fmt != "txt" for fmt in formats)
                     and not (getattr(self, "_var_save_image_urls_only", None) and self._var_save_image_urls_only.get())):
                 from noveldb.core.external.kpage_images import _AGENT, ImageLookahead
@@ -1587,7 +1611,7 @@ class ExternalPipelineMixin:
                     self._log("Temporary image storage unavailable. Images will download during export.")
             # A Folder or ZIP output: each chapter is written (and stitched) as soon as its pages are
             # in, not after the last chapter is read.
-            if {"folder", "zip"}.intersection(selected) and not self._folder_options()[0]:
+            if not skip_images and {"folder", "zip"}.intersection(selected) and not self._folder_options()[0]:
                 from noveldb.core.external.early_chapters import EarlyChapters
 
                 try:
@@ -1612,11 +1636,11 @@ class ExternalPipelineMixin:
                 1 for result in self._chapter_results if result is None
             )
             if (
-                (data.get('_npia') or data.get('_rbooks'))
+                (data.get('_npia') or data.get('_rbooks') or data.get('_bkr'))
                 and failures
                 and not generate_after_stop
             ):
-                source = 'Rbooks' if data.get('_rbooks') else 'Npia'
+                source = 'BKR' if data.get('_bkr') else 'Rbooks' if data.get('_rbooks') else 'Npia'
                 self._log(
                     f"❌ [{source}] Output not generated because {failures} "
                     "chapter(s) failed. No partial EPUB was written."
@@ -1760,11 +1784,11 @@ class ExternalPipelineMixin:
                 1 for result in self._chapter_results if result is None
             )
             if (
-                (data.get('_npia') or data.get('_rbooks'))
+                (data.get('_npia') or data.get('_rbooks') or data.get('_bkr'))
                 and failures
                 and not generate_after_stop
             ):
-                source = 'Rbooks' if data.get('_rbooks') else 'Npia'
+                source = 'BKR' if data.get('_bkr') else 'Rbooks' if data.get('_rbooks') else 'Npia'
                 self._log(
                     f"❌ [{source}] Output not generated because {failures} "
                     "chapter(s) failed. No partial file was written."
@@ -1815,6 +1839,8 @@ class ExternalPipelineMixin:
         setting = getattr(self, '_var_number_chapters', None)
         if setting is None or not setting.get():
             return chapter_name
+        if (getattr(self, '_book_data', None) or {}).get('_bkr') and re.match(r'^\s*(?:외전\s*)?\d+\s*화', chapter_name):
+            return chapter_name
         return f"{chapter_number}. {chapter_name}"
 
     def _result_chapter_number(self, result_index, chapter_data=None):
@@ -1861,6 +1887,10 @@ class ExternalPipelineMixin:
             self._log("❌ No output format selected.")
             return
 
+        original = getattr(self, '_chapter_results', None)
+        if original and ExternalPipelineMixin._skip_chapter_images(self):
+            self._chapter_results = [ExternalPipelineMixin._without_chapter_images(ch) for ch in original]
+            self._log("Skipping chapter images. Keeping the book cover.")
         self._var_format.set(formats[0])
         self._log(
             "Selected outputs: "
@@ -1876,6 +1906,8 @@ class ExternalPipelineMixin:
         except _OutputStopped:
             self._log("Stopped while building the file; it was not written.")
         finally:
+            if original is not None:
+                self._chapter_results = original
             self._generation_stop_baseline = True
 
     def _generation_stopped(self):
@@ -2055,8 +2087,9 @@ class ExternalPipelineMixin:
             text = (chapter.get("contentText") or "").strip()
         if height is not None and ExternalPipelineMixin._unstitched_chapter(self, chapter, text):
             height, chapter_folders, compression = None, False, None
-        action ="Stitching" if height is not None and len(pages) > 1 else "Writing"
-        self._log(f"  {action} chapter {number}: {name} ({len(pages)} image(s) ready)")
+        action = "Stitching" if height is not None and len(pages) > 1 else "Writing"
+        image_status = f" ({len(pages)} image(s) ready)" if pages else ""
+        self._log(f"  {action} chapter {number}: {name}{image_status}")
         try:
             write_chapter(stage, number, name, text, pages, links, max_height=height,
                           chapter_folders=chapter_folders, compression=compression, stopped=stopped)
@@ -2729,6 +2762,7 @@ img { display: block; max-width: 100%; max-height: 100%;
         try:
             epub = EpubGenerator(metadata, filepath, css)
 
+            bkr_images = {}
             # Download and add cover image via the correct API
             # (EpubGenerator looks for images named 'cover.*')
             cover_added = False
@@ -3053,7 +3087,15 @@ img { display: block; max-width: 100%; max-height: 100%;
                         img_counter[0] += 1
                         img_name = result['img_name']
                         image_bytes += len(result['raw'])
-                        epub.add_image(img_name, result['raw'])
+                        if data.get('_bkr'):
+                            digest = hashlib.sha256(result['raw']).digest()
+                            if digest in bkr_images:
+                                img_name = bkr_images[digest]
+                            else:
+                                bkr_images[digest] = img_name
+                                epub.add_image(img_name, result['raw'])
+                        else:
+                            epub.add_image(img_name, result['raw'])
                         if image_entries is not None:
                             image_entries[(i, img_idx)] = img_name
 

@@ -44,6 +44,9 @@ enum OutputSupport {
     static func displayTitle(_ ref: ChapterRef, numbered: Bool) -> String {
         if ref.isNotice { return ref.title }
         if ref.title.isEmpty { return "Chapter \(ref.index)" }
+        if numbered, ref.title.range(of: #"^\s*\d+\s*화(?:\s|$)"#, options: .regularExpression) != nil {
+            return ref.title
+        }
         return numbered ? "\(ref.index). \(ref.title)" : ref.title
     }
 

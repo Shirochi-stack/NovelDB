@@ -114,7 +114,11 @@ function base64ToBytes(text) {
 async function renderedPage(url) {
     let carrier = transport();
     if (carrier == null) return null;
-    let shown = await carrier({ op: "window", url: url, script: "document.documentElement.outerHTML", delay: 1200 });
+    const bkr = isBkr(url) && /\/\d+-ep-[\w-]+\/?$/.test(new URL(url).pathname);
+    const script = bkr
+        ? `(${waitForBkrReader.toString()})(${JSON.stringify(url)}, ${scrambledHangul.toString()})`
+        : "document.documentElement.outerHTML";
+    let shown = await carrier({ op: "window", url, script, delay: bkr ? 0 : 1200 });
     if (shown && shown.pending && window.__noveldb_async) {
         shown = await window.__noveldb_async.wait(shown.pending);
     }
@@ -1610,6 +1614,7 @@ async function book(url, onChapters, active = () => true) {
         doc = read.doc;
         final = read.url;
     }
+    if (isBkr(final) && doc === document) return bkrBook(active);
     let chapters = findChapters(doc, final);
     if (isChapterAddress(final)) {
         // A chapter's link (a manga chapter's pages look like a chapter list): the series page above it.
@@ -1755,7 +1760,9 @@ async function book(url, onChapters, active = () => true) {
         bookUrl: final,
         pageUrl: final,
         bookname: info.title || hostOf(final),
-        author: info.author,
+        author: isBkr(final) ? (doc.querySelector("h1")?.parentElement?.nextElementSibling
+            ?.querySelector("span:not(.border)")?.textContent.trim() || info.author) : info.author,
+        ...(isBkr(final) ? {language: "ko"} : {}),
         introduction: info.description,
         introductionHTML: "",
         coverUrl: info.cover || null,
@@ -2728,6 +2735,127 @@ function listedComicPages(doc, base) {
     return [];
 }
 
+async function bkrBook(active) {
+    const read = () => {
+            const base = decodeURIComponent(location.pathname).replace(/\/+$/, '') + '/';
+            const rows = new Map();
+            const links = document.querySelectorAll('a.ep-a[href]');
+            for (const a of links.length ? links : document.querySelectorAll('a[href*="-ep-"]')) {
+                let path;
+                try { path = decodeURIComponent(a.pathname); } catch { continue; }
+                if (a.origin !== location.origin || !path.startsWith(base)) continue;
+                const slug = path.slice(base.length).replace(/\/$/, '');
+                if (!/^\d+-ep-[\w-]+$/.test(slug) || rows.has(slug)) continue;
+                const name = a.textContent.replace(/\s+/g, ' ').replace(/\d{4}-\d\d-\d\d.*$/, '').trim();
+                const num = Number(name.match(/^(\d+)\s*화/)?.[1]);
+                rows.set(slug, {url:a.origin+a.pathname+a.search, name:name || (num ? num+'화' : slug),
+                                num:num || null, isVIP:false, isPaid:false});
+            }
+            const section = document.querySelector('section:has(ul.ep-chunk), section:has(a.ep-a)');
+            const total = (section || document.body).textContent.match(/총\s*([\d,]+)\s*화/);
+            const title = document.querySelector('h1')?.innerText.trim() ||
+                document.querySelector('meta[property="og:title"]')?.content || document.title;
+            const cover = Array.from(document.images).find(i => i.alt.trim() === title &&
+                i.src.includes('/storage/') && !i.src.includes('/storage/banners/'));
+            return {bookname:title, coverUrl:cover?.src || '',
+                    author:document.querySelector('meta[name="author"]')?.content ||
+                        document.querySelector('h1')?.parentElement.nextElementSibling
+                            ?.querySelector('span:not(.border)')?.textContent.trim() || 'Unknown',
+                    total:total ? Number(total[1].replace(/,/g,'')) : 0, chapters:[...rows.values()]};
+        };
+    const more = skip => {
+            for (const el of document.querySelectorAll('button,a,[role="button"],span,div')) {
+                if (el.children.length && !el.matches('button,a,[role="button"]')) continue;
+                const label = el.textContent.replace(/\s+/g,' ').trim().match(/(이전|다음) 회차 더 보기/)?.[0];
+                if (!label || skip.includes(label) || !el.getClientRects().length ||
+                    el.closest(':disabled,[aria-disabled="true"]')) continue;
+                const link = el.closest('a');
+                if (link) link.addEventListener('click', e => e.preventDefault(), {once:true});
+                el.click();
+                return label;
+            }
+            return '';
+        };
+    const rows = new Map();
+    let data = read();
+    for (let pass = 0; pass < 300 && active(); pass++) {
+        for (const c of data.chapters) rows.set(c.url, c);
+        if (data.total && rows.size >= data.total) break;
+        if (!more([]) && (rows.size || pass > 0)) break;
+        for (let i = 0; i < 40 && active(); i++) {
+            await new Promise(resolve => setTimeout(resolve, 250));
+            data = read();
+            if (data.chapters.some(c => !rows.has(c.url))) break;
+        }
+        if (!data.chapters.some(c => !rows.has(c.url))) break;
+    }
+    const chapters = data.chapters.length === rows.size ? data.chapters : [...rows.values()];
+    if (!chapters.length || (data.total && chapters.length < data.total))
+        return failure("BKR: incomplete episode list (" + chapters.length + "/" + data.total + ")");
+    const nums = chapters.map(c => c.num).filter(Boolean);
+    if (nums.length > 1 && nums[0] > nums[nums.length - 1]) chapters.reverse();
+    const bookUrl = location.href;
+    return {api:GEN_API, engine:"generic", ruleName:"BKR", bookUrl, pageUrl:bookUrl,
+        bookname:data.bookname, author:data.author, language:"ko", coverUrl:data.coverUrl || null,
+        chapterCount:chapters.length, chapters:chapters.map((c, i) => ({...c, bookUrl, number:i+1})), warnings:[]};
+}
+
+// Runs inside the native WebView. The initial HTML can contain a placeholder
+// even after DOMContentLoaded. Wait for two matching, readable snapshots.
+async function waitForBkrReader(url, scrambled) {
+    const path = value => decodeURIComponent(new URL(value).pathname).replace(/\/+$/, "");
+    const expected = path(url);
+    let last = "";
+    for (let i = 0; i < 48; i++) {
+        if (location.origin !== new URL(url).origin || path(location.href) !== expected) return "";
+        const root = document.querySelector("article.novel-reader, .novel-reader-wrap article, .novel-reader");
+        if (root) {
+            const text = Array.from(root.querySelectorAll("p"), p => p.textContent).join("\n");
+            if (text === last && (text.match(/[가-힣]/g) || []).length >= 50 && !scrambled(text))
+                return root.outerHTML;
+            last = text;
+        }
+        await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    return "";
+}
+
+function isBkr(url) {
+    const domain = "\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com";
+    const host = hostOf(url);
+    return host === domain || host.endsWith("." + domain);
+}
+
+// Restrict extraction to the episode. A navigation shell can contain hundreds
+// of characters of comments and recommendations while the reader is empty.
+function bkrProse(doc, base, name) {
+    const article = doc.querySelector("article.novel-reader, .novel-reader-wrap article, .novel-reader");
+    const embedded = appDataChapter(doc);
+    for (const root of [article, embedded && embedded.querySelector("article")]) {
+        if (!root) continue;
+        const copy = root.cloneNode(true);
+        copy.querySelectorAll("section,details,nav,aside,header,footer,form,script,style,[hidden],[class*='comment'],[class*='banner'],[class*='series-card']").forEach(n => n.remove());
+        for (const p of copy.querySelectorAll("p")) {
+            if (/^(?:댓글을 불러오는 중|이 작품은 구글에서)/.test(p.textContent.trim())) p.remove();
+        }
+        const prose = Array.from(copy.querySelectorAll("p"), p => p.textContent).join("\n");
+        if ((prose.match(/[가-힣]/g) || []).length < 50 || scrambledHangul(prose)) continue;
+        const seen = new Set();
+        for (const img of copy.querySelectorAll("img")) {
+            const raw = img.getAttribute("data-src") || img.getAttribute("src");
+            let src;
+            try { src = new URL(raw || "", base); } catch { img.remove(); continue; }
+            if (!raw || !/^https?:$/.test(src.protocol) || seen.has(src.href)) { img.remove(); continue; }
+            seen.add(src.href);
+            img.setAttribute("src", src.href);
+        }
+        const isolated = parse("<html><body><article>" + copy.innerHTML + "</article></body></html>");
+        const [content, text] = extractContent(isolated, base, name);
+        if (text.length >= 50) return {chapterName:name, contentHtml:content, contentText:text, imageCount:seen.size, images:[], imageReferer:base};
+    }
+    return null;
+}
+
 async function chapter(item, listedOnly) {
     let url = acqqChapter(asuraAddress(webtoonsDesktop(dm5Desktop(item.url || ""))));
     let name = item.fullName || item.name || "";
@@ -2741,6 +2869,14 @@ async function chapter(item, listedOnly) {
                     images: [], comic: true, imageReferer: read.url, imageFallback: true};
         }
         return failure("the chapter page did not list its images");
+    }
+    if (isBkr(url)) {
+        let result = bkrProse(read.doc, read.url, name);
+        if (!result) {
+            const shown = await renderedPage(url);
+            if (shown) result = bkrProse(parse(shown.html), shown.url, name);
+        }
+        return result || failure("BKR: missing or unreadable chapter prose");
     }
     let manga = await dm5MangaChapter(loaded.html, read.url);
     if (manga == null && webtoonsTitle(read.url)) {

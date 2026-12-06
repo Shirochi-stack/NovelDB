@@ -88,6 +88,8 @@ public enum DesktopConfig {
         s.images.stitchImages = bool(c["stitch_images"])
         s.images.stitchHeight = int(c["stitch_height"]).map { min(32_000, max(0, $0)) }
         s.images.stitchChapterFolders = bool(c["stitch_chapter_folders"])
+        s.images.skipChapterImages = bool(c["skip_chapter_images"]) ?? s.images.skipChapterImages
+        s.images.skipImagesAllSites = bool(c["skip_images_all_sites"]) ?? s.images.skipImagesAllSites
         s.images.saveImageURLsOnly = bool(c["save_image_urls_only"]) ?? s.images.saveImageURLsOnly
 
         // Text and PDF.
@@ -225,6 +227,8 @@ public enum DesktopConfig {
         c["stitch_images"] = s.images.stitchingEnabled
         c["stitch_height"] = s.images.stitchMaxHeight
         c["stitch_chapter_folders"] = s.images.chapterFoldersEnabled
+        c["skip_chapter_images"] = s.images.skipChapterImages ?? false
+        c["skip_images_all_sites"] = s.images.skipImagesAllSites ?? false
         c["save_image_urls_only"] = s.images.saveImageURLsOnly
 
         c["strip_leading_spaces"] = s.text.stripLeadingSpaces

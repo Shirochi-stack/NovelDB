@@ -896,6 +896,8 @@ def images_form(context: AppContext, panel: bool = False) -> Form:
     left, right = Form(context, "", bare=True), Form(context, "", bare=True)
     f.add(ImageColumns(left, right))
 
+    left.check("Skip chapter images (keep cover)", "images.skip_chapter_images")
+    scope = left.combo("Skip images for", "images.skip_images_all_sites", {False: "BKR only", True: "All sites"})
     left.check("Save image addresses only", "images.save_image_urls_only")
     compress = left.check("Compress chapter images", "images.compress")
     compress.setToolTip("Re-encode chapter images using the format and quality below, including for CBZ, Folder and ZIP.")
@@ -955,6 +957,7 @@ def images_form(context: AppContext, panel: bool = False) -> Form:
     stitch_folders.setToolTip("Chapters with multiple stitched strips always get a subfolder. This includes single-strip chapters too.")
 
     def gate(s):
+        scope.setEnabled(s.images.skip_chapter_images)
         on = not s.images.save_image_urls_only
         for widget in (compress, gifs, static, workers, target, cover, stitch):
             widget.setEnabled(on)

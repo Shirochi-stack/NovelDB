@@ -610,6 +610,15 @@ struct ImageSettingsForm: View {
         Form {
             if !stitchingOnly {
                 Section("Chapter images") {
+                    Toggle("Skip chapter images (keep cover)", isOn: Binding(
+                        get: { model.settings.images.skipChapterImages ?? false },
+                        set: { model.settings.images.skipChapterImages = $0 }))
+                    Picker("Skip images for", selection: Binding(
+                        get: { model.settings.images.skipImagesAllSites ?? false },
+                        set: { model.settings.images.skipImagesAllSites = $0 })) {
+                        Text("BKR only").tag(false)
+                        Text("All sites").tag(true)
+                    }.pickerStyle(.inline).disabled(model.settings.images.skipChapterImages != true)
                     Toggle("Save Image URLs Only", isOn: $model.settings.images.saveImageURLsOnly)
                     Toggle("Compress chapter images", isOn: $model.settings.images.compress)
                     Group {

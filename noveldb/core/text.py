@@ -88,6 +88,7 @@ def extract_chapter_content_and_images(
     remove_newlines=False,
     max_retries=3,
     retry_delay=2.0,
+    skip_images=False,
 ):
     """Return (html, images, image_failures).
 
@@ -129,6 +130,10 @@ def extract_chapter_content_and_images(
             if "cover-wrapper" in text:
                 continue
 
+            if skip_images:
+                text = re.sub(r"(?is)<img\b[^>]*>", "", text)
+                if not text.strip():
+                    continue
             urls = img_pat.findall(text)
             if urls:
                 # Use a single-pass regex substitution with a callback to handle each <img> sequentially.

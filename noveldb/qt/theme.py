@@ -147,14 +147,17 @@ def stylesheet_for(scheme: dict) -> str:
         border: 2px solid {s['primary']}; padding: 4px 8px; }}
     QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled {{
         color: {s['outline']}; border-color: {s['outlineVariant']}; background: transparent; }}
-    QComboBox {{ padding-right: 28px; }}
+    /* Let Qt size a list popup from its rows. Vertical padding on the view
+       takes space away from the last row when the interface is scaled. */
+    QComboBox {{ padding-right: 28px; combobox-popup: 0; }}
     QComboBox:focus {{ padding-right: 27px; }}
     QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 26px; border: none; }}
     QComboBox::down-arrow {{ {down} width: 14px; height: 14px; }}
     QComboBox::down-arrow:disabled {{ {down_off} }}
     QComboBox QAbstractItemView {{ background: {s['surfaceContainer']}; color: {s['onSurface']};
-        border: 1px solid {s['outlineVariant']}; border-radius: 8px; padding: 4px; outline: 0;
+        border: 1px solid {s['outlineVariant']}; border-radius: 8px; padding: 0 4px; outline: 0;
         selection-background-color: {s['secondaryContainer']}; selection-color: {s['onSecondaryContainer']}; }}
+    QComboBox QAbstractItemView::item {{ padding: 4px; }}
     QAbstractSpinBox {{ padding-right: 24px; }}
     QAbstractSpinBox:focus {{ padding-right: 23px; }}
     QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ subcontrol-origin: border; width: 22px;

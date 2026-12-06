@@ -270,6 +270,8 @@ data class ImageSettings(
     val coverQuality: Int = 90,
     val coverFormat: ImageFormat = ImageFormat.JPEG,
     val compressionWorkers: Int = 4,
+    val skipChapterImages: Boolean = false,
+    val skipImagesAllSites: Boolean = false,
     @SerialName("saveImageURLsOnly") val saveImageUrlsOnly: Boolean = false,
 ) {
     val compressAfterStitch get() = webtoonExport && stitchImages && compress && !saveImageUrlsOnly

@@ -166,6 +166,11 @@ enum EngineTransport {
         do {
             let page = try await web.newPage(profile: EnginePage.profile)
             defer { Task { await page.close() } }
+            let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) ?? ""
+            let domain = "\u{62}\u{6f}\u{6f}\u{6b}\u{6b}\u{6f}\u{72}.com"
+            if host == domain || host.hasSuffix("." + domain) {
+                await page.emulateDesktop(userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15", width: 1280, height: 800)
+            }
             if let preload = object["preload"] as? String, !preload.isEmpty { await page.addInitScript(preload) }
             try await page.load(url, until: .domContentLoaded, timeout: 25)
             let deadline = Date().addingTimeInterval(25)

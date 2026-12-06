@@ -93,6 +93,8 @@ object DesktopConfig {
             stitchImages = c.bool("stitch_images") ?: i.stitchImages,
             stitchHeight = (c.int("stitch_height") ?: i.stitchHeight).coerceIn(0, 32_000),
             stitchChapterFolders = c.bool("stitch_chapter_folders") ?: i.stitchChapterFolders,
+            skipChapterImages = c.bool("skip_chapter_images") ?: i.skipChapterImages,
+            skipImagesAllSites = c.bool("skip_images_all_sites") ?: i.skipImagesAllSites,
             saveImageUrlsOnly = c.bool("save_image_urls_only") ?: i.saveImageUrlsOnly,
         )
 
@@ -252,6 +254,8 @@ object DesktopConfig {
         put("stitch_images", i.stitchImages)
         put("stitch_height", i.stitchHeight)
         put("stitch_chapter_folders", i.stitchChapterFolders)
+        put("skip_chapter_images", i.skipChapterImages)
+        put("skip_images_all_sites", i.skipImagesAllSites)
         put("save_image_urls_only", i.saveImageUrlsOnly)
 
         val t = s.text

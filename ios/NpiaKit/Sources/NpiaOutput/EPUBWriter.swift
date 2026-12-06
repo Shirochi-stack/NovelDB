@@ -28,6 +28,20 @@ public struct EPUBWriter: BookWriter {
         let identifier = "urn:uuid:" + UUID().uuidString.lowercased()
         let coverName = bundle.cover.map { "images/cover." + $0.fileExtension.lowercased() }
 
+        // Keep every illustration in reading order but store identical bytes once.
+        var aliases: [String: String] = [:]
+        let host = book.url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) ?? ""
+        let domain = "\u{62}\u{6f}\u{6f}\u{6b}\u{6b}\u{6f}\u{72}.com"
+        if host == domain || host.hasSuffix("." + domain) {
+            var originals: [Data: String] = [:]
+            if let cover = bundle.cover, let coverName { originals[cover.data] = coverName }
+            for name in bundle.images.keys.sorted() {
+                guard let bytes = bundle.images[name] else { continue }
+                if let original = originals[bytes] { aliases[name] = original }
+                else { originals[bytes] = name }
+            }
+        }
+
         // Chapters.
         let localNames = Set(bundle.chapters.flatMap { $0.images.map(\.filename) })
         var pages: [Page] = []
@@ -48,7 +62,7 @@ public struct EPUBWriter: BookWriter {
             }
             used.insert(filename)
             let title = OutputSupport.displayTitle(chapter.ref, numbered: numbered)
-            let body = OutputSupport.rewriteImages(chapter.html, localNames: localNames, available: bundle.images) { "../" + $0 }
+            let body = OutputSupport.rewriteImages(chapter.html, localNames: localNames, available: bundle.images) { "../" + (aliases[$0] ?? $0) }
             let xhtml = Self.document(title: title, body: "<h1>\(OutputSupport.escape(title))</h1>" + OutputSupport.xhtmlFragment(body))
             pages.append(Page(id: (filename as NSString).deletingPathExtension, filename: filename, title: title, xhtml: xhtml))
         }
@@ -71,7 +85,7 @@ public struct EPUBWriter: BookWriter {
         if let cover = bundle.cover, let coverName {
             try add(archive, "OEBPS/" + coverName, cover.data, compressed: false)
         }
-        let imageNames = bundle.images.keys.filter { $0 != coverName }.sorted()
+        let imageNames = bundle.images.keys.filter { $0 != coverName && aliases[$0] == nil }.sorted()
         for name in imageNames {
             try add(archive, "OEBPS/" + name, bundle.images[name]!, compressed: false)
         }

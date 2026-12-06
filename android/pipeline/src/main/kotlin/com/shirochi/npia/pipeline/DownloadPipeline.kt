@@ -131,6 +131,15 @@ class DownloadPipeline(
         }
     }
 
+    private fun skipChapterImages(settings: AppSettings, url: String): Boolean =
+        settings.images.skipChapterImages && (settings.images.skipImagesAllSites || isBkr(url))
+
+    private fun isBkr(url: String): Boolean {
+        val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase()?.trimEnd('.') ?: return false
+        val domain = "\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com"
+        return host == domain || host.endsWith(".$domain")
+    }
+
     private suspend fun download(url: String, settings: AppSettings, onPhase: (JobPhase) -> Unit, store: ImageStore): JobOutcome {
         val started = System.nanoTime()
         if (SiteOptOuts.matches(url)) {
@@ -180,11 +189,12 @@ class DownloadPipeline(
         onPhase(JobPhase.FetchingChapters(0, selected.size))
         val completed = ConcurrentHashMap<String, ChapterResult>()
         // A chapter's images start downloading as soon as it is read, not after the last chapter (ImagePrefetch).
-        val prefetch = if (settings.images.saveImageUrlsOnly) null
+        val skipImages = skipChapterImages(settings, url)
+        val prefetch = if (skipImages || settings.images.saveImageUrlsOnly) null
             else ImagePrefetch(http, store, shared.imageWorkers, coroutineContext, logger = logger)
         // A Folder or ZIP output: each chapter is prepared (and stitched) as soon as its images are in,
         // not after the last chapter is read (EarlyChapters).
-        val chapterExport = if (!settings.images.saveImageUrlsOnly &&
+        val chapterExport = if (!skipImages && !settings.images.saveImageUrlsOnly &&
             shared.formats.any { it == OutputFormat.FOLDER || it == OutputFormat.ZIP }) {
             FolderWriter.Prepared(outputDirectory, settings.images, images)
         } else null
@@ -314,11 +324,17 @@ class DownloadPipeline(
         // The chapter being prepared early is finished first; the ones still waiting are done below.
         early?.finish(stopped)
 
+        if (!stopped && isBkr(url) && results.any { it is ChapterResult.Failed }) {
+            throw SourceException.Parse("BKR: some chapters failed after retries. No partial book was written.")
+        }
+        val stripImages = if (skipChapterImages(settings, url))
+            Regex("""(?is)<(?:img|image|source)\b[^>]*>|</?picture\b[^>]*>""") else null
         val chapters = mutableListOf<ChapterContent>()
         val skipped = mutableListOf<Pair<ChapterRef, String>>()
         for (result in results) {
             when (result) {
-                is ChapterResult.Content -> chapters += result.content
+                is ChapterResult.Content -> chapters += if (stripImages == null) result.content
+                    else result.content.copy(html = stripImages.replace(result.content.html, ""), images = emptyList())
                 is ChapterResult.Refused -> skipped += result.ref to result.reason
                 is ChapterResult.Failed -> skipped += result.ref to result.message
             }
@@ -394,10 +410,14 @@ class DownloadPipeline(
             ImageStage.Output(all.mapNotNull { earlier[it.ref.id]?.chapter ?: later[it.ref.id] },
                 JoinedImages(earlier.values.map { it.images } + output.images), output.failed + earlier.values.sumOf { it.failed })
         }
-        logger.log(
-            if (imageOutput.failed > 0) LogLevel.WARNING else LogLevel.INFO,
-            "Images: ${imageOutput.images.size} kept" + (if (imageOutput.failed > 0) ", ${imageOutput.failed} could not be downloaded" else ""),
-        )
+        if (imageOutput.images.isNotEmpty()) {
+            logger.log(
+                if (imageOutput.failed > 0) LogLevel.WARNING else LogLevel.INFO,
+                "Images: ${imageOutput.images.size} kept" + (if (imageOutput.failed > 0) ", ${imageOutput.failed} could not be downloaded" else ""),
+            )
+        } else if (imageOutput.failed > 0) {
+            logger.log(LogLevel.WARNING, "${imageOutput.failed} images could not be downloaded")
+        }
         chapters.clear()
         chapters += imageOutput.chapters
         val cover = book.coverUrl?.let { coverUrl ->

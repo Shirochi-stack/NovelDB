@@ -576,6 +576,20 @@ fun ImageSettingsScreen(model: AppViewModel, stitchingOnly: Boolean = false) {
         if (!stitchingOnly) {
             val chapterEnabled = images.compress && !images.saveImageUrlsOnly
             SectionHeader("Chapter images")
+            SwitchRow("Skip chapter images (keep cover)", images.skipChapterImages, { v -> set { it.copy(skipChapterImages = v) } })
+            if (images.skipChapterImages) {
+                Text("Skip images for", Modifier.padding(horizontal = 16.dp))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(false, true).forEach { allSites ->
+                        FilterChip(
+                            selected = images.skipImagesAllSites == allSites,
+                            onClick = { set { it.copy(skipImagesAllSites = allSites) } },
+                            label = { Text(if (allSites) "All sites" else "BKR only") },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
             SwitchRow("Save Image URLs Only", images.saveImageUrlsOnly, { v -> set { it.copy(saveImageUrlsOnly = v) } })
             SwitchRow("Compress chapter images", images.compress, { v -> set { it.copy(compress = v) } })
             ChoiceRow("Format", images.format, ImageFormat.entries, { it.label }, { v -> set { it.copy(format = v) } }, enabled = chapterEnabled)

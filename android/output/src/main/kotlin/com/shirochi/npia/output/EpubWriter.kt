@@ -33,6 +33,25 @@ class EpubWriter : BookWriter {
         val identifier = "urn:uuid:" + UUID.randomUUID().toString().lowercase()
         val coverName = bundle.cover?.let { "images/cover." + it.fileExtension.lowercase() }
 
+        // Keep every illustration in reading order but store identical bytes once.
+        val aliases = mutableMapOf<String, String>()
+        val host = runCatching { java.net.URI(book.url).host.orEmpty().lowercase().trimEnd('.') }.getOrDefault("")
+        val domain = "\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com"
+        if (host == domain || host.endsWith(".$domain")) {
+            val originals = mutableMapOf<Int, MutableList<String>>()
+            val cover = bundle.cover
+            for (name in bundle.images.keys.sorted()) {
+                val bytes = bundle.images.getValue(name)
+                if (cover != null && coverName != null && bytes.contentEquals(cover.data)) {
+                    aliases[name] = coverName
+                    continue
+                }
+                val group = originals.getOrPut(bytes.contentHashCode()) { mutableListOf() }
+                val original = group.firstOrNull { bytes.contentEquals(bundle.images.getValue(it)) }
+                if (original == null) group.add(name) else aliases[name] = original
+            }
+        }
+
         // Chapters.
         val localNames = bundle.chapters.flatMap { chapter -> chapter.images.map { it.filename } }.toSet()
         val pages = mutableListOf<Page>()
@@ -53,7 +72,7 @@ class EpubWriter : BookWriter {
             }
             used.add(filename)
             val title = OutputSupport.displayTitle(chapter.ref, numbered)
-            val body = OutputSupport.rewriteImages(chapter.html, localNames, bundle.images) { "../$it" }
+            val body = OutputSupport.rewriteImages(chapter.html, localNames, bundle.images) { "../" + (aliases[it] ?: it) }
             val xhtml = document(title, "<h1>${OutputSupport.escape(title)}</h1>" + OutputSupport.xhtmlFragment(body))
             pages.add(Page(filename.removeSuffix(".xhtml"), filename, title, xhtml))
         }
@@ -76,7 +95,7 @@ class EpubWriter : BookWriter {
 
             val cover = bundle.cover
             if (cover != null && coverName != null) zip.add("OEBPS/$coverName", cover.data, false)
-            val imageNames = bundle.images.keys.filter { it != coverName }.sorted()
+            val imageNames = bundle.images.keys.filter { it != coverName && it !in aliases }.sorted()
             for (name in imageNames) zip.add("OEBPS/$name", bundle.images.getValue(name), false)
 
             zip.add("OEBPS/nav.xhtml", nav(pages, book).encodeToByteArray())

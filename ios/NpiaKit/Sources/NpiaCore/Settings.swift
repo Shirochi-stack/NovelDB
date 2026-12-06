@@ -190,6 +190,8 @@ public struct ImageSettings: Codable, Sendable, Equatable {
     public var coverQuality = 90
     public var coverFormat: ImageFormat = .jpeg
     public var compressionWorkers = 4
+    public var skipChapterImages: Bool?
+    public var skipImagesAllSites: Bool?
     public var saveImageURLsOnly = false
 
     public init() {}
