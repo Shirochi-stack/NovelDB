@@ -122,6 +122,10 @@ async function renderedPage(url) {
     if (shown && shown.pending && window.__noveldb_async) {
         shown = await window.__noveldb_async.wait(shown.pending);
     }
+    if (bkr && (shown?.value === "BKR:429" || /HTTP 429/.test(shown?.error || ""))) {
+        await bkrCooldown();
+        return null;
+    }
     return shown && typeof shown.value === "string" && shown.value ? { html: shown.value, url: url } : null;
 }
 
@@ -139,6 +143,7 @@ async function load(url, referer, extra) {
             status = response.status;
             finalUrl = response.url || url;
             headers = "content-type: " + (response.headers.get("content-type") || "");
+            if (status === 429 && isBkr(url)) headers += "\nretry-after: " + (response.headers.get("retry-after") || "");
             bytes = new Uint8Array(await response.arrayBuffer());
         } catch (error) {
             if (carrier == null) {
@@ -165,6 +170,12 @@ async function load(url, referer, extra) {
         bytes = (result.responseBase64 != null && result.responseBase64 !== "")
             ? base64ToBytes(result.responseBase64)
             : new TextEncoder().encode(result.responseText || "");
+    }
+    if (status === 429 && isBkr(url)) {
+        await bkrCooldown(headers.match(/^retry-after:\s*(\d+)/im)?.[1]);
+        // Let the episode reader own both rendered attempts and their delay.
+        if (carrier && /\/\d+-ep-[\w-]+\/?$/.test(new URL(url).pathname))
+            return {html: "", url};
     }
     let html = decode(bytes, headers);
     if ((REFUSED.includes(status) || (status < 400 && CHALLENGE.test(html.slice(0, 3000)))) && carrier != null) {
@@ -2751,6 +2762,7 @@ async function bkrBook(active) {
                 rows.set(slug, {url:a.origin+a.pathname+a.search, name:name || (num ? num+'화' : slug),
                                 num:num || null, isVIP:false, isPaid:false});
             }
+            const expected = Number(appPage(document).props?.episodesTotal) || 0;
             const section = document.querySelector('section:has(ul.ep-chunk), section:has(a.ep-a)');
             const total = (section || document.body).textContent.match(/총\s*([\d,]+)\s*화/);
             const title = document.querySelector('h1')?.innerText.trim() ||
@@ -2761,7 +2773,7 @@ async function bkrBook(active) {
                     author:document.querySelector('meta[name="author"]')?.content ||
                         document.querySelector('h1')?.parentElement.nextElementSibling
                             ?.querySelector('span:not(.border)')?.textContent.trim() || 'Unknown',
-                    total:total ? Number(total[1].replace(/,/g,'')) : 0, chapters:[...rows.values()]};
+                    total:expected || (total ? Number(total[1].replace(/,/g,'')) : 0), chapters:[...rows.values()]};
         };
     const more = skip => {
             for (const el of document.querySelectorAll('button,a,[role="button"],span,div')) {
@@ -2778,16 +2790,22 @@ async function bkrBook(active) {
         };
     const rows = new Map();
     let data = read();
+    let stalls = 0;
     for (let pass = 0; pass < 300 && active(); pass++) {
         for (const c of data.chapters) rows.set(c.url, c);
         if (data.total && rows.size >= data.total) break;
-        if (!more([]) && (rows.size || pass > 0)) break;
+        if (!more([]) && rows.size && !data.total) break;
+        // A click before hydration or a failed expansion can leave the same
+        // button on screen. Allow another click after the page settles.
+        const before = rows.size;
         for (let i = 0; i < 40 && active(); i++) {
             await new Promise(resolve => setTimeout(resolve, 250));
             data = read();
-            if (data.chapters.some(c => !rows.has(c.url))) break;
+            for (const c of data.chapters) rows.set(c.url, c);
+            if (rows.size > before) break;
         }
-        if (!data.chapters.some(c => !rows.has(c.url))) break;
+        stalls = rows.size > before ? 0 : stalls + 1;
+        if (stalls >= 2) break;
     }
     const chapters = data.chapters.length === rows.size ? data.chapters : [...rows.values()];
     if (!chapters.length || (data.total && chapters.length < data.total))
@@ -2817,7 +2835,16 @@ async function waitForBkrReader(url, scrambled) {
         }
         await new Promise(resolve => setTimeout(resolve, 250));
     }
+    // A body request can be limited even if the document itself loaded.
+    if (performance.getEntriesByType("resource").some(entry =>
+        entry.responseStatus === 429 && new URL(entry.name, location.href).origin === location.origin))
+        return "BKR:429";
     return "";
+}
+
+async function bkrCooldown(seconds) {
+    const delay = Math.min(300, Number(seconds) || 60);
+    await new Promise(resolve => setTimeout(resolve, delay * 1000));
 }
 
 function isBkr(url) {
@@ -2872,7 +2899,8 @@ async function chapter(item, listedOnly) {
     }
     if (isBkr(url)) {
         let result = bkrProse(read.doc, read.url, name);
-        if (!result) {
+        for (let attempt = 0; !result && attempt < 2; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 3000));
             const shown = await renderedPage(url);
             if (shown) result = bkrProse(parse(shown.html), shown.url, name);
         }

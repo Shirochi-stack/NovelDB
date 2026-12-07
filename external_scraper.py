@@ -23403,6 +23403,11 @@ async (items) => {
                 rows.set(slug, {url:a.origin+a.pathname+a.search, name:name || (num ? num+'화' : slug),
                                 num:num || null, isVIP:false, isPaid:false});
             }
+            let expected = 0;
+            try {
+                const data = document.querySelector('script[data-page="app"]');
+                expected = Number(JSON.parse(data?.textContent || '{}').props?.episodesTotal) || 0;
+            } catch { /* use the visible counter */ }
             const section = document.querySelector('section:has(ul.ep-chunk), section:has(a.ep-a)');
             const total = (section || document.body).textContent.match(/총\s*([\d,]+)\s*화/);
             const title = document.querySelector('h1')?.innerText.trim() ||
@@ -23413,7 +23418,7 @@ async (items) => {
                     author:document.querySelector('meta[name="author"]')?.content ||
                         document.querySelector('h1')?.parentElement.nextElementSibling
                             ?.querySelector('span:not(.border)')?.textContent.trim() || 'Unknown',
-                    total:total ? Number(total[1].replace(/,/g,'')) : 0, chapters:[...rows.values()]};
+                    total:expected || (total ? Number(total[1].replace(/,/g,'')) : 0), chapters:[...rows.values()]};
         }"""
     _BKR_MORE = r"""skip => {
             for (const el of document.querySelectorAll('button,a,[role="button"],span,div')) {
@@ -23477,7 +23482,26 @@ async (items) => {
         return dict(chapterName=name, sourceChapterName=name, contentText=text,
                     contentHtml='\n'.join(body), images=images, _bkrProse=True)
 
+    def _bkr_wait(self, seconds=0):
+        deadline = max(time.monotonic() + seconds, getattr(self, '_bkr_retry_at', 0))
+        while not self._stop_requested:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return True
+            time.sleep(min(0.2, remaining))
+        return False
+
     def _bkr_parse_book(self, url):
+        for delay in (0, 2, 5):
+            if not self._bkr_wait(delay):
+                break
+            book = self._bkr_load_book(url)
+            if book:
+                self._bkr_failures = 0
+                return book
+        return None
+
+    def _bkr_load_book(self, url):
         if not self._open_book_page(url):
             return None
         page = self._page
@@ -23515,7 +23539,8 @@ async (items) => {
             return None
         total = book.pop('total')
         if total and len(rows) < total:
-            self.log(f'[BKR] Incomplete episode list ({len(rows)}/{total}).')
+            self.log(f'[BKR] Incomplete episode list ({len(rows)}/{total}). Discarding partial list.')
+            return None
         # Follow the site's sequence. Extras restart their numbering and the
         # numeric suffix of a link can be a database ID, not an episode number.
         chapters = book['chapters'] if len(book['chapters']) == len(rows) else list(rows.values())
@@ -23547,16 +23572,43 @@ async (items) => {
         if '본문 미확보' in name:
             self.log(f'[BKR] {name}: marked unavailable by the site.')
             return {'chapterName': name, '_locked': True}
-        while time.monotonic() < getattr(self, '_bkr_retry_at', 0):
+        # A successful document load can still leave a failed body request.
+        # Retry this episode before the batch advances to the next one.
+        failures = getattr(self, '_bkr_failures', 0)
+        for attempt in range(2):
+            if not self._bkr_wait():
+                return None
+            result = self._bkr_load_chapter(url, name, page or self._page)
+            if result:
+                self._bkr_failures = 0
+                return result
             if self._stop_requested:
                 return None
-            time.sleep(0.2)
-        target = page or self._page
+            delay = min(60, 3 * 2 ** min(5, failures + attempt))
+            self._bkr_retry_at = max(getattr(self, '_bkr_retry_at', 0), time.monotonic() + delay)
+            if not attempt:
+                self.log(f'[BKR] {name}: waiting before reloading the episode.')
+        self._bkr_failures = failures + 1
+        return None
+
+    def _bkr_rate_limit(self, response):
+        if response.status != 429 or not self._is_bkr(response.url):
+            return
+        delay = response.headers.get('retry-after', '')
+        seconds = min(300, int(delay)) if delay.isdigit() else 60
+        self._bkr_retry_at = max(getattr(self, '_bkr_retry_at', 0), time.monotonic() + seconds)
+        self.log(f'[BKR] Rate limited. Waiting {seconds}s before the next request.')
+
+    def _bkr_load_chapter(self, url, name, target):
         origin = urllib.parse.urlsplit(url)
         pattern = f'{origin.scheme}://{origin.netloc}/**'
         handler = self._bkr_reader_request
         routed = False
         session = None
+        # The reader fetches prose separately, often after a 200 document.
+        listener = self._bkr_rate_limit if hasattr(target, 'remove_listener') else None
+        if listener:
+            target.on('response', listener)
         try:
             # The bundled headless shell advertises HeadlessChrome in client
             # hints even when the profile already has a normal User-Agent.
@@ -23580,11 +23632,8 @@ async (items) => {
                 routed = True
             response = target.goto(url, wait_until='domcontentloaded', timeout=_page_ms(30000))
             if response and not response.ok:
-                if response.status == 429:
-                    delay = response.headers.get('retry-after', '')
-                    seconds = min(300, int(delay)) if delay.isdigit() else 60
-                    self._bkr_retry_at = time.monotonic() + seconds
-                    self.log(f'[BKR] Rate limited. Waiting {seconds}s before the next request.')
+                if not listener and response.status == 429:
+                    self._bkr_rate_limit(response)
                 self.log(f'[BKR] {name}: HTTP {response.status}')
                 return None
             if (not self._is_bkr(target.url) or
@@ -23604,10 +23653,12 @@ async (items) => {
                 previous = parts
                 target.wait_for_timeout(300)
             reason = 'unreadable reader text' if any(p.get('text') for p in previous or []) else 'empty reader'
-            self.log(f'[BKR] {name}: {reason} after waiting for the chapter; retry needed.')
+            self.log(f'[BKR] {name}: {reason} after waiting for the chapter.')
         except Exception as exc:
             self.log(f'[BKR] {name}: {exc}')
         finally:
+            if listener:
+                target.remove_listener('response', listener)
             if session is not None:
                 try:
                     session.detach()

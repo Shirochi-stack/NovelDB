@@ -92,3 +92,79 @@ def test_npia_skip_retains_surrounding_text():
         payload, None, None, False, 80, "JPEG", print, lambda: 1, skip_images=True)
     assert markup == "<p>beforeafter</p>"
     assert not images and not failures
+
+
+def test_bkr_reloads_incomplete_list_and_never_returns_preview(monkeypatch):
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        reader = ExternalScraper()
+        reader._page = page
+        monkeypatch.setattr(reader, "_bkr_wait", lambda *args: True)
+        preview = ('<script data-page="app" type="application/json">{"props":{"episodesTotal":2}}</script>'
+                   '<a class="ep-a" href="/story/2-ep-2">2\uD654</a>')
+        full = preview + '<a class="ep-a" href="/story/1-ep-1">1\uD654</a>'
+        replies = iter([preview, full, preview, preview, preview])
+        page.route("**/*", lambda route: route.fulfill(body=next(replies), content_type="text/html; charset=utf-8"))
+        monkeypatch.setattr(reader, "_open_book_page", lambda url: bool(page.goto(url)))
+        book = reader._bkr_parse_book(URL)
+        assert [row["name"] for row in book["chapters"]] == ["1\uD654", "2\uD654"]
+        assert reader._bkr_parse_book(URL) is None
+        browser.close()
+
+
+def test_bkr_reloads_scrambled_episode_before_advancing(monkeypatch):
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        reader = ExternalScraper()
+        monkeypatch.setattr(reader, "_bkr_wait", lambda *args: True)
+        monkeypatch.setattr(page, "wait_for_timeout", lambda ms: None)
+        replies = iter(["\ud7a3" * 500, PROSE])
+        page.route("**/*", lambda route: route.fulfill(
+            body=f'<article class="novel-reader"><p>{next(replies)}</p></article>',
+            content_type="text/html; charset=utf-8"))
+        result = reader._bkr_parse_chapter(URL + "/957-ep-123", "957", page)
+        assert result["contentText"] == PROSE.strip()
+        browser.close()
+
+
+@pytest.mark.parametrize("platform", ["android", "ios"])
+def test_bkr_mobile_recovers_stalled_list_and_reader(platform):
+    from pathlib import Path
+    api = pytest.importorskip("playwright.sync_api")
+    root = Path(__file__).resolve().parents[1]
+    paths = list((root / platform / ("sources/src" if platform == "android" else "NpiaKit/Sources/NpiaSources")).rglob("generic-lib.js"))
+    assert len(paths) == 1
+    assert paths[0].read_bytes() == (root / "scripts/generic/generic-lib.js").read_bytes()
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        preview = ('<script data-page="app" type="application/json">{"props":{"episodesTotal":2}}</script>'
+                   '<a class="ep-a" href="/story/2-ep-2">2\ud654</a>'
+                   '<button>\uc774\uc804 \ud68c\ucc28 \ub354 \ubcf4\uae30</button>')
+        page.route("**/*", lambda route: route.fulfill(body=preview, content_type="text/html; charset=utf-8"))
+        page.goto(URL)
+        page.evaluate("""prose => {
+            window.delays = [];
+            window.setTimeout = (fn, ms) => { delays.push(ms); queueMicrotask(fn); };
+            let clicks = 0;
+            document.querySelector("button").onclick = () => {
+                if (++clicks === 2) document.querySelector("a").insertAdjacentHTML(
+                    "afterend", '<a class="ep-a" href="/story/1-ep-1">1화</a>');
+            };
+            window.fetch = async () => new Response("", {status:429, headers:{"Retry-After":"7"}});
+            let calls = 0;
+            window.__GEN_transport = async () => ({
+                value:'<article class="novel-reader"><p>' + (++calls === 1 ? '힣'.repeat(500) : prose) + '</p></article>'
+            });
+        }""", PROSE)
+        page.add_script_tag(content=paths[0].read_text(encoding="utf-8"))
+        book = json.loads(page.evaluate("() => window.__GEN_parseBook(location.href)"))
+        assert [c["name"] for c in book["chapters"]] == ["1\ud654", "2\ud654"]
+        data = json.loads(page.evaluate("c => window.__GEN_parseChapter(c)", book["chapters"][0]))
+        assert PROSE.strip() in data["contentText"]
+        assert page.evaluate("delays.includes(7000) && delays.includes(3000)")
+        browser.close()
