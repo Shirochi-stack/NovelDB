@@ -1,0 +1,23 @@
+name: Update ND136 release notes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/notes-nd136.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Simplify ND136 notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit v136 --repo "${{ github.repository }}" --notes "$(cat <<'EOF'
+          ## Android
+          - Share multiple EPUBs as a single ZIP directly from the queue.
+          - Display shared upload progress in one row.
+          - Fixed oversized upload error messages.
+          EOF
+          )"
