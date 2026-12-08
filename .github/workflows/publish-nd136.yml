@@ -1,0 +1,70 @@
+name: Publish ND136
+# One-off release request: build the versioned draft with the existing workflows,
+# and only publish once the full set of release assets is attached.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-nd136.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: publish-nd136
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      TAG: v136
+    steps:
+      - name: Create draft and dispatch existing builds
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$REPO" --json isDraft -q .isDraft 2>/dev/null | grep -qx false; then
+            echo "ND136 is already published."
+            exit 0
+          fi
+          if ! gh api "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            gh api "repos/$REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" --draft --verify-tag --title ND136 --notes "Android: Share completed EPUB batches as a single local ZIP directly from the queue. Consolidate batch upload progress and errors into one row, and display compact HTTP errors while preserving details in the log."
+          fi
+          for workflow in mobile-release.yml build-windows.yml build-macos.yml build-linux.yml; do
+            gh workflow run "$workflow" --repo "$REPO" --ref "$TAG" -f release_tag="$TAG" -f label=none
+          done
+      - name: Verify draft assets and publish
+        run: |
+          set -euo pipefail
+          expected=(
+            NovelDB-universal.apk NovelDB-unsigned.ipa update-android.json update-ios.json
+            NovelDB136-windows-x86_64.exe NovelDB136-windows-x86_64.zip
+            NovelDB136_Lite-windows-x86_64.exe NovelDB136_TurboLite-windows-x86_64.exe
+            NovelDB136-linux-x86_64.AppImage NovelDB136_Lite-linux-x86_64.AppImage NovelDB136_TurboLite-linux-x86_64.AppImage
+            NovelDB136-macos-arm64.dmg NovelDB136-macos-x86_64.dmg
+            NovelDB136_Lite-macos-arm64.dmg NovelDB136_Lite-macos-x86_64.dmg
+            NovelDB136_TurboLite-macos-arm64.dmg NovelDB136_TurboLite-macos-x86_64.dmg
+            SHA256SUMS-windows.txt SHA256SUMS-linux.txt SHA256SUMS-macos.txt
+            update-windows.json update-linux.json update-macos.json
+          )
+          for attempt in $(seq 1 185); do
+            draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft -q .isDraft)
+            if [ "$draft" = false ]; then exit 0; fi
+            assets=$(gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[] | select(.size > 0) | .name')
+            missing=()
+            for name in "${expected[@]}"; do
+              if ! grep -Fxq "$name" <<< "$assets"; then missing+=("$name"); fi
+            done
+            if [ "${#missing[@]}" = 0 ]; then
+              gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+              exit 0
+            fi
+            echo "Waiting on ${#missing[@]} assets: ${missing[*]}"
+            sleep 60
+          done
+          echo "::error::Release remains a draft because required assets are missing."
+          exit 1
