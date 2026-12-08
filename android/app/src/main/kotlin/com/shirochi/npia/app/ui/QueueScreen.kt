@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +62,11 @@ import com.shirochi.npia.app.model.JobState
 import com.shirochi.npia.app.model.QueueSelection
 import com.shirochi.npia.app.model.QueueView
 import com.shirochi.npia.app.model.UploadState
+import com.shirochi.npia.app.model.RunSummary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -68,6 +74,7 @@ fun QueueScreen(model: AppViewModel, topBar: TopBarState) {
     val manager = model.manager
     val jobs by manager.jobs.collectAsStateWithLifecycle()
     val uploads by manager.uploadStates.collectAsStateWithLifecycle()
+    val shareRuns by manager.shareRuns.collectAsStateWithLifecycle()
     val hasFinished = jobs.any { !it.state.isActive }
     val activeCount = jobs.count { it.state.isActive }
     val view = model.queueView
@@ -119,7 +126,7 @@ fun QueueScreen(model: AppViewModel, topBar: TopBarState) {
         }
         HorizontalDivider()
         when (view) {
-            QueueView.JOBS -> QueueJobs(model, jobs, uploads, selection, { selection = it }, selectableIds, Modifier.weight(1f))
+            QueueView.JOBS -> QueueJobs(model, jobs, uploads, shareRuns, selection, { selection = it }, selectableIds, Modifier.weight(1f))
             QueueView.LOG -> QueueLogView(model, jobs, Modifier.weight(1f))
         }
     }
@@ -131,6 +138,7 @@ private fun QueueJobs(
     model: AppViewModel,
     jobs: List<JobItem>,
     uploads: Map<String, UploadState>,
+    shareRuns: List<RunSummary>,
     selection: QueueSelection,
     onSelection: (QueueSelection) -> Unit,
     selectableIds: Set<String>,
@@ -149,6 +157,16 @@ private fun QueueJobs(
         }
         return
     }
+    val batchFiles = shareRuns.map { it.id to it.shareEpubs(jobs, manager.outputDirectory) }
+        .filter { (_, files) -> files.size > 1 }
+    val jobPaths = jobs.flatMap { it.files(manager.outputDirectory) }.map { it.absolutePath }.toSet()
+    val sharedUploads = uploads.values.filter { it.paths.distinct().size > 1 && it.paths.any { path -> path in jobPaths } }
+    val batchForUpload = sharedUploads.associate { state ->
+        state.path to batchFiles.firstOrNull { (_, files) ->
+            val paths = files.map { it.absolutePath }.toSet()
+            state.paths.all { it in paths }
+        }?.first
+    }
     Column(modifier) {
         if (selection.active) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -166,12 +184,23 @@ private fun QueueJobs(
             HorizontalDivider()
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            if (!selection.active) {
+                items(batchFiles, key = { "share-run|" + it.first }) { (id, files) ->
+                    SharedQueueRow(model, files, sharedUploads.filter { batchForUpload[it.path] == id })
+                    HorizontalDivider()
+                }
+                items(sharedUploads.filter { batchForUpload[it.path] == null }, key = { "shared-upload|" + it.path }) { state ->
+                    val files = state.paths.distinct().map(::File).filter { it.isFile }
+                    SharedQueueRow(model, files, listOf(state))
+                    HorizontalDivider()
+                }
+            }
             items(jobs, key = { it.id }) { job ->
                 val canSelect = job.id in selectableIds
                 val files = job.files(manager.outputDirectory).filter { it.exists() }
                 val paths = files.map { it.absolutePath }.toSet()
-                // The uploads that carry this job's files: a file of its own, or a ZIP shared with other jobs.
-                val jobUploads = uploads.values.filter { state -> state.paths.any { it in paths } }.distinctBy { it.path }
+                // Shared archives have their own row instead of repeating under every book.
+                val jobUploads = uploads.values.filter { state -> state.paths.distinct().size == 1 && state.paths.any { it in paths } }.distinctBy { it.path }
                 Column(
                     Modifier.fillMaxWidth().combinedClickable(
                         onClick = {
@@ -297,6 +326,41 @@ private fun QueueJobs(
                 }) { Text("Share files") }
             },
         )
+    }
+}
+
+/** A completed batch, or an archive uploaded from a manual selection. */
+@Composable
+private fun SharedQueueRow(model: AppViewModel, files: List<File>, uploads: List<UploadState>) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var preparing by remember { mutableStateOf(false) }
+    val name = if (files.size > 1) com.shirochi.npia.upload.ZipBundling.baseName(files.map { it.name }) + ".zip"
+        else uploads.firstOrNull()?.fileName ?: "Shared archive"
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            if (preparing) "Preparing ZIP…" else if (files.size > 1) files.size.toString() + " files · Share directly as ZIP" else "Original files unavailable",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(enabled = files.size > 1 && !preparing, onClick = {
+            preparing = true
+            scope.launch {
+                try {
+                    val archive = withContext(Dispatchers.IO) { FileActions.batchZip(context, files) }
+                    if (!FileActions.share(context, listOf(archive))) model.manager.message("No app can share the ZIP.")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    model.manager.message("Could not create ZIP: " + com.shirochi.npia.app.model.compactUploadError(e.message.orEmpty()))
+                } finally {
+                    preparing = false
+                }
+            }
+        }) { Text("Share") }
+        uploads.forEach { state ->
+            UploadStatus(model, state, onRetry = { model.requestUpload { model.manager.retryUpload(state) } })
+        }
     }
 }
 

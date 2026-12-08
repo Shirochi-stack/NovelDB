@@ -7,6 +7,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
+import com.shirochi.npia.upload.UploadItem
+import com.shirochi.npia.upload.ZipBundling
+import java.io.IOException
+import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -47,6 +51,25 @@ object FileActions {
         directory.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 24 * 3600_000L }?.forEach { it.delete() }
         File(directory, "${folder.name}.zip").also { target -> target.outputStream().use { zipFolder(folder, it) } }
     }.getOrNull()
+
+    /** Build a local archive independently of upload hosts. Call on Dispatchers.IO. */
+    fun batchZip(context: Context, files: List<File>): File {
+        val sources = files.distinctBy { it.absolutePath }
+        require(sources.size >= 2) { "At least two files are required" }
+        if (sources.any { !it.isFile }) throw IOException("Some files are no longer available")
+        val root = File(context.cacheDir, "share").apply { mkdirs() }
+        root.listFiles()?.filter { it.isDirectory && it.name.startsWith("batch-") &&
+            System.currentTimeMillis() - it.lastModified() > 24 * 3600_000L }?.forEach { it.deleteRecursively() }
+        val directory = File(root, "batch-" + UUID.randomUUID()).apply { mkdirs() }
+        val target = File(directory, ZipBundling.baseName(sources.map { it.name }) + ".zip")
+        try {
+            ZipBundling.write(sources.map { UploadItem(it) }, target)
+            return target
+        } catch (e: Exception) {
+            directory.deleteRecursively()
+            throw e
+        }
+    }
 
     fun open(context: Context, file: File): Boolean {
         if (file.isDirectory) return share(context, listOf(file))

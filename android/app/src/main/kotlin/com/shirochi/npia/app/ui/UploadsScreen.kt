@@ -34,6 +34,7 @@ import com.shirochi.npia.app.AppViewModel
 import com.shirochi.npia.app.DownloadManager
 import com.shirochi.npia.app.FileActions
 import com.shirochi.npia.app.model.UploadState
+import com.shirochi.npia.app.model.compactUploadError
 import com.shirochi.npia.upload.UploadResult
 import com.shirochi.npia.upload.UploaderCatalog
 import java.io.File
@@ -151,7 +152,11 @@ fun UploadRow(model: AppViewModel, upload: UploadResult, onRemove: (() -> Unit)?
 fun UploadStatus(model: AppViewModel, state: UploadState, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     Column(modifier.fillMaxWidth()) {
-        state.attempts.forEach { reason -> Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        val attempts = state.attempts.map(::compactUploadError).distinct()
+        if (attempts.size > 2) Text((attempts.size - 2).toString() + " earlier host failures · see Log", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        attempts.takeLast(2).forEach { reason ->
+            Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         when (state.phase) {
             UploadState.Phase.RUNNING -> {
                 if (state.totalBytes > 0) {

@@ -13,6 +13,7 @@ import com.shirochi.npia.app.model.UploadBatch
 import com.shirochi.npia.app.model.UploadNaming
 import com.shirochi.npia.app.model.UploadReport
 import com.shirochi.npia.app.model.UploadState
+import com.shirochi.npia.app.model.compactUploadError
 import com.shirochi.npia.core.LogLevel
 import com.shirochi.npia.core.SourceId
 import com.shirochi.npia.upload.UploadResult
@@ -370,5 +371,38 @@ class JobLogCapTest {
         assertEquals((0 until JobItem.KEEP_HEAD_LINES).map { "line $it" }, job.log.take(JobItem.KEEP_HEAD_LINES))
         assertEquals("line ${JobItem.MAX_LOG_LINES + 299}", job.log.last())
         assertEquals("line ${JobItem.MAX_LOG_LINES + 300 - (JobItem.MAX_LOG_LINES - JobItem.KEEP_HEAD_LINES)}", job.log[JobItem.KEEP_HEAD_LINES])
+    }
+}
+
+
+class SharedQueueArchiveTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    @Test
+    fun shareRunUsesOnlyExistingEpubsFromItsOwnJobs() {
+        val a = tmp.newFile("a.epub")
+        val b = tmp.newFile("b.EPUB")
+        tmp.newFile("a.txt")
+        tmp.newFile("unrelated.epub")
+        val first = JobItem(id = "a", url = "https://example.com/a", state = JobState.FINISHED, fileNames = listOf(a.name, "a.txt", "missing.epub"))
+        val second = JobItem(id = "b", url = "https://example.com/b", state = JobState.FINISHED, fileNames = listOf(b.name))
+        val unrelated = JobItem(id = "other", url = "https://example.com/other", state = JobState.FINISHED, fileNames = listOf("unrelated.epub"))
+        val run = requireNotNull(RunSummary.of(listOf(first, second)))
+        assertEquals(listOf(a, b), run.shareEpubs(listOf(first, second, unrelated), tmp.root))
+        assertEquals(listOf(a), run.shareEpubs(listOf(first, unrelated), tmp.root))
+        b.delete()
+        assertEquals(listOf(a), run.shareEpubs(listOf(first, second), tmp.root))
+    }
+
+    @Test
+    fun httpHtmlResponseIsCompactAndRetainsStatus() {
+        val raw = "temp.sh: temp.sh returned HTTP 500: <html><head><title>500 Internal Server Error</title></head><body>nginx</body></html>"
+        assertEquals("temp.sh: HTTP 500 — Internal Server Error", compactUploadError(raw))
+        assertEquals("Server returned an HTML error", compactUploadError("<html>bad</html>"))
+        assertEquals("Connection timed out", compactUploadError("Connection timed out"))
+        assertTrue(compactUploadError("x".repeat(1000)).length <= 160)
+        val state = UploadState("a", "a.zip", phase = UploadState.Phase.FAILED, error = raw)
+        assertFalse(state.statusLine.contains("<html>"))
     }
 }

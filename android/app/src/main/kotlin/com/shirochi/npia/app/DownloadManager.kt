@@ -23,6 +23,7 @@ import com.shirochi.npia.app.model.UploadBatch
 import com.shirochi.npia.app.model.UploadNaming
 import com.shirochi.npia.app.model.UploadReport
 import com.shirochi.npia.app.model.UploadState
+import com.shirochi.npia.app.model.compactUploadError
 import com.shirochi.npia.core.AppSettings
 import com.shirochi.npia.core.HttpRequest
 import com.shirochi.npia.core.InMemorySecretStore
@@ -166,6 +167,18 @@ class DownloadManager(private val app: Application) {
 
     /** The run summary the notification buttons act on; see `RunSummary`. */
     private val lastRunStore = JsonFileStore(File(app.filesDir, "last-run.json"), RunSummary.serializer())
+    private val shareRunsStore = JsonFileStore(File(app.filesDir, "share-runs.json"), ListSerializer(RunSummary.serializer()))
+    private val _shareRuns = MutableStateFlow(shareRunsStore.load() ?: listOfNotNull(lastRunStore.load()))
+    val shareRuns: StateFlow<List<RunSummary>> = _shareRuns.asStateFlow()
+
+    @Synchronized
+    private fun rememberShareRun(summary: RunSummary? = null) {
+        val ids = _jobs.value.map { it.id }.toSet()
+        val runs = (listOfNotNull(summary) + _shareRuns.value).distinctBy { it.id }
+            .filter { run -> run.jobIds.any { it in ids } && run.fileNames.count { it.endsWith(".epub", true) } >= 2 }
+        _shareRuns.value = runs
+        shareRunsStore.save(runs)
+    }
 
     /** The result of the last upload request (links and failures); the result notification's buttons act on it. */
     private val lastUploadStore = JsonFileStore(File(app.filesDir, "last-upload.json"), UploadReport.serializer())
@@ -428,11 +441,13 @@ class DownloadManager(private val app: Application) {
         if (deleteFiles) job.files(outputDirectory).forEach { it.deleteRecursively() }
         _jobs.update { list -> list.filterNot { it.id == id } }
         persistJobs()
+        rememberShareRun()
     }
 
     fun clearFinished() {
         _jobs.update { list -> list.filter { it.state.isActive } }
         persistJobs()
+        rememberShareRun()
     }
 
     @Synchronized
@@ -658,6 +673,7 @@ class DownloadManager(private val app: Application) {
         val ended = synchronized(runLock) { runJobs.values.toList().also { runJobs.clear() } }
         val summary = RunSummary.of(ended) ?: return
         lastRunStore.save(summary)
+        rememberShareRun(summary)
         Notifications.runSummary(app, summary, preferences.shareAgreementAccepted)
     }
 
@@ -964,7 +980,8 @@ class DownloadManager(private val app: Application) {
                 val reason = e.message ?: e.toString()
                 setUpload(key) { it.copy(phase = UploadState.Phase.FAILED, error = reason) }
                 if (jobId != null) jobLog(jobId, LogLevel.WARNING, "Upload of ${file.name} failed: $reason")
-                message("Upload failed: $reason")
+                if (jobId == null) queueLog.append(LogLevel.WARNING, "Upload of ${file.name} failed: $reason", job = "Upload")
+                message("Upload failed: ${compactUploadError(reason)}")
             }
         }
     }
@@ -987,7 +1004,9 @@ class DownloadManager(private val app: Application) {
             onHost = { name -> setUpload(key) { it.copy(host = name, sentBytes = 0, totalBytes = 0) } },
             onHostFailed = { name, reason ->
                 setUpload(key) { it.copy(attempts = it.attempts + "$name: $reason") }
-                _uploadStates.value[key]?.jobId?.let { jobLog(it, LogLevel.WARNING, "$name: $reason") }
+                val jobId = _uploadStates.value[key]?.jobId
+                if (jobId != null) jobLog(jobId, LogLevel.WARNING, "$name: $reason")
+                else queueLog.append(LogLevel.WARNING, "$name: $reason", job = "Upload")
             },
         )
     }

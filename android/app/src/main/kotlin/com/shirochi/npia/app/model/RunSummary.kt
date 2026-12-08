@@ -2,6 +2,7 @@ package com.shirochi.npia.app.model
 
 import kotlinx.serialization.Serializable
 import java.util.UUID
+import java.io.File
 
 /**
  * What one run of the queue produced, from the first download that started until the queue went
@@ -26,6 +27,14 @@ data class RunSummary(
     val links: List<String> = emptyList(),
 ) {
     val hasFiles: Boolean get() = fileNames.isNotEmpty()
+
+    /** Existing EPUBs belonging to this run, not files from unrelated jobs. */
+    fun shareEpubs(jobs: List<JobItem>, directory: File): List<File> {
+        val names = jobs.filter { it.id in jobIds && (it.state == JobState.FINISHED || it.state == JobState.CANCELLED) }
+            .flatMap { it.fileNames }.toSet()
+        return fileNames.asSequence().distinct().filter { it in names && it.endsWith(".epub", true) }
+            .map { File(directory, it) }.filter { it.isFile }.toList()
+    }
 
     val notificationTitle: String
         get() = when {

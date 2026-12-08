@@ -3,6 +3,21 @@ package com.shirochi.npia.app.model
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/** Keep raw server bodies in logs, not queue rows or snackbars. */
+fun compactUploadError(raw: String): String {
+    val markup = Regex("(?i)<(?:!doctype\\b|html\\b|head\\b|body\\b|title\\b|h[1-6]\\b|center\\b|div\\b|p\\b)").find(raw)
+    val prefix = (if (markup != null) raw.substring(0, markup.range.first) else raw)
+        .replace(Regex("\\s+"), " ").trim().trimEnd(':').trim()
+    val http = Regex("(?i)\\bHTTP\\s+(\\d{3})\\b").find(prefix)
+    val result = if (markup != null && http != null) {
+        val title = Regex("(?is)<title[^>]*>\\s*(?:\\d{3}\\s*)?([^<]+)</title>").find(raw)
+            ?.groupValues?.get(1)?.replace(Regex("\\s+"), " ")?.trim()
+        val host = prefix.substringBefore(":").takeIf { prefix.contains(":") && !it.contains("HTTP", true) }
+        listOfNotNull(host, "HTTP " + http.groupValues[1] + (title?.takeIf { it.isNotBlank() }?.let { " — " + it } ?: "")).joinToString(": ")
+    } else prefix.ifBlank { "Server returned an HTML error" }
+    return if (result.length > 160) result.take(157) + "…" else result
+}
+
 /** One upload as the screens show it: the file, the host being tried, and byte progress. */
 data class UploadState(
     /** Absolute path of the uploaded file; also the key in `DownloadManager.uploadStates`. */
@@ -48,7 +63,7 @@ data class UploadState(
                 if (totalBytes > 0) "$target $percent% (${sizeProgress(sentBytes, totalBytes)})" else target
             }
             Phase.DONE -> if (contents.isNotEmpty()) "Uploaded in $fileName — ${link.orEmpty()}" else "Uploaded — ${link.orEmpty()}"
-            Phase.FAILED -> "Upload failed: ${error ?: "unknown error"}"
+            Phase.FAILED -> "Upload failed: ${compactUploadError(error ?: "unknown error")}"
         }
 
     companion object {
