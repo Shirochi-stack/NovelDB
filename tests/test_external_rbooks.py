@@ -599,7 +599,7 @@ def test_rbooks_result_preserves_clean_html_and_registers_images():
 def test_rbooks_series_title_is_not_used_as_every_chapter_name():
     scraper, _messages = make_scraper()
     scraper._book_data = {'bookname': '오리진 1st'}
-    payload = {'title': '오리진 1st', 'content': '<p>1화</p>'}
+    payload = {'title': '오리진 1st', 'content': '<p>1화</p><p>실제 본문입니다.</p>'}
 
     result = scraper._rbooks_build_chapter_result(
         payload,
@@ -1616,3 +1616,33 @@ def test_rbooks_web_viewer_api_refusals():
     assert scraper._rbooks_api_chapter(_Page(here, {'status': 400, 'parts': []}), url, 'Vol 3') is None
     assert scraper._rbooks_api_chapter(_Page(here, {'status': 401, 'parts': []}), url, 'Ep 1') is None
     assert scraper._rbooks_api_chapter(_Page('about:blank', {'status': 200, 'parts': ['<p>x</p>']}), url, 'Ep 1') is None
+
+
+def test_rbooks_api_keeps_all_spine_bodies_in_order():
+    scraper, messages = make_scraper()
+    scraper._book_data = {'bookname': '안개를 삼킨 나비 (15세 개정판)'}
+    here = 'https://\u0072\u0069\u0064\u0069\u0062\u006f\u006f\u006b\u0073.com/books/2259017391'
+    name = '안개를 삼킨 나비 (15세 개정판) 4화'
+    parts = [
+        '<html><head><title>Metadata</title></head><body><p>안개를 삼킨 나비</p><p><b>4화</b></p></body></html>',
+        '<html><body><p>First synthetic prose paragraph.</p></body></html>',
+        '<html><body><p>Second synthetic prose paragraph.</p></body></html>',
+    ]
+    result = scraper._rbooks_api_chapter(_Page(here, {'status': 200, 'parts': parts}), here + '/view', name)
+    assert result is not None
+    assert 'First synthetic prose paragraph.' in result['contentText']
+    assert 'Second synthetic prose paragraph.' in result['contentText']
+    assert result['contentHtml'].index('First synthetic') < result['contentHtml'].index('Second synthetic')
+    assert 'Metadata' not in result['contentHtml']
+
+
+def test_rbooks_title_only_is_not_reported_as_a_success():
+    scraper, messages = make_scraper()
+    scraper._book_data = {'bookname': '안개를 삼킨 나비 (15세 개정판)'}
+    here = 'https://\u0072\u0069\u0064\u0069\u0062\u006f\u006f\u006b\u0073.com/books/2259017391'
+    name = '안개를 삼킨 나비 (15세 개정판) 4화'
+    markup = '<h1>안개를 삼킨 나비</h1><p>안개를 삼킨 나비</p><p><b>4화</b></p>'
+    assert scraper._rbooks_api_chapter(_Page(here, {'status': 200, 'parts': [markup]}), here + '/view', name) is None
+    assert scraper._rbooks_build_chapter_result({'content': markup, 'title': name}, name, here + '/view') is None
+    assert any('Missing chapter body' in msg for msg in messages)
+    assert not any('through the web viewer API.' in msg for msg in messages)

@@ -14550,6 +14550,36 @@ async ({ urls, concurrency }) => {
             self.log(f'  [Rbooks] Chapter extraction failed: {fallback_title}: {e}')
             return None
 
+    def _rbooks_has_chapter_body(self, content_html, chapter_name, payload_title=''):
+        """A title page alone is not a successfully read episode."""
+        from bs4 import BeautifulSoup
+
+        soup = BeautifulSoup(content_html or '', 'html.parser')
+        for node in soup.select('script, style, iframe, object, embed, title, head, h1, h2, h3, h4, h5, h6, .chapter-header, .content_footer'):
+            node.decompose()
+        if any(str(img.get('src') or '').strip() for img in soup.find_all('img')):
+            return True
+        book_title = (getattr(self, '_book_data', None) or {}).get('bookname') or ''
+        titles = set()
+        for title in (book_title, chapter_name, payload_title):
+            title = str(title or '').strip()
+            if not title:
+                continue
+            base = re.sub(r'\s*(?:제\s*)?\d+\s*(?:화|회|권|편|장)\s*$', '', title).strip()
+            base = re.sub(r'\s*\([^)]*(?:개정판|세\s*이용가)[^)]*\)\s*$', '', base).strip()
+            titles.update(self._normalize_title_for_match(t) for t in (title, base) if t)
+        for line in soup.get_text('\n', strip=True).splitlines():
+            clean = self._RBOOKS_WATERMARK.sub('', line).strip()
+            if not clean or self._normalize_title_for_match(clean) in titles:
+                continue
+            if re.fullmatch(r'(?:제\s*)?\d+\s*(?:화|회|권|편|장)?[.!]?', clean):
+                continue
+            if re.fullmatch(r'(?i)(?:episode|chapter|ep\.?)\s*\d+[.!]?', clean):
+                continue
+            if any(ch.isalnum() for ch in clean):
+                return True
+        return False
+
     def _rbooks_build_chapter_result(
         self,
         payload,
@@ -14560,6 +14590,9 @@ async ({ urls, concurrency }) => {
         if not isinstance(payload, dict) or not payload.get('content'):
             return None
         content_html = payload.get('content') or ''
+        if not self._rbooks_has_chapter_body(content_html, chapter_name, payload.get('title')):
+            self.log(f'  [Rbooks] Missing chapter body (title-only or empty): {chapter_name}')
+            return None
         images = []
         seen = set()
         chapter_id = self._rbooks_book_id(chapter_url)
@@ -14986,28 +15019,33 @@ async (ids) => {
                 chapter_name,
                 chapter_url,
             )
-        if not parts or any(part is None for part in parts):
+        if not parts or any(not isinstance(part, str) for part in parts):
             return None  # not a web-viewer book, logged out, or a spine failed: the page's way
         try:
             from bs4 import BeautifulSoup
         except Exception:
             return None
-        soup = BeautifulSoup(self._RBOOKS_WATERMARK.sub('', ''.join(parts)), 'html.parser')
-        for node in soup.find_all(['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta', 'title']):
-            node.decompose()
-        body = soup.body or soup
-        content = ''.join(str(child) for child in body.contents).strip()
-        text = body.get_text('\n', strip=True)
-        if not text and not body.find('img'):
-            return None
-        images = [{'original': img.get('src'), 'absolute': img.get('src')}
-                  for img in body.find_all('img') if img.get('src')]
-        self.log(f'  [Rbooks] Read {chapter_name} through the web viewer API.')
-        return self._rbooks_build_chapter_result(
-            {'content': content, 'contentText': text, 'title': chapter_name, 'imageUrls': images},
+        # Every spine may be a complete HTML document. Selecting soup.body
+        # after joining documents silently discards all bodies after the first.
+        blocks, texts, images = [], [], []
+        for part in parts:
+            soup = BeautifulSoup(self._RBOOKS_WATERMARK.sub('', part), 'html.parser')
+            for node in soup.find_all(['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta', 'title', 'head']):
+                node.decompose()
+            body = soup.body or soup
+            blocks.append(''.join(str(child) for child in body.contents).strip())
+            texts.append(body.get_text('\n', strip=True))
+            images.extend({'original': img.get('src'), 'absolute': img.get('src')}
+                          for img in body.find_all('img') if img.get('src'))
+        result = self._rbooks_build_chapter_result(
+            {'content': '\n'.join(blocks), 'contentText': '\n'.join(t for t in texts if t),
+             'title': chapter_name, 'imageUrls': images},
             chapter_name,
             chapter_url,
         )
+        if result is not None:
+            self.log(f'  [Rbooks] Read {chapter_name} through the web viewer API.')
+        return result
 
     @timed_chapter
     def _rbooks_parse_chapter(self, chapter_url, chapter_name, page=None):
