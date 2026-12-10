@@ -196,6 +196,9 @@ class DownloadPage(QWidget):
         self.format_chips = {fmt: Chip(FORMAT_LABELS[fmt], on_change=lambda on, f=fmt: self._toggle_format(f, on))
                              for fmt in OUTPUT_FORMATS}
         formats_row = flow(*self.format_chips.values())
+        self.separate_txt = Chip("Separate TXT files", on_change=lambda on: self._run(separate_txt=on))
+        self.separate_txt.setToolTip("Save one TXT file per chapter, in a folder per book.")
+        self.separate_txt_row = flow(self.separate_txt)
         self.manga_layout = Chip("Manga", on_change=lambda _on: self._set_export_layout(False))
         self.webtoon_layout = Chip("Webtoon", on_change=lambda _on: self._set_export_layout(True))
         self.stitching_settings = QPushButton("Stitching settings")
@@ -248,7 +251,11 @@ class DownloadPage(QWidget):
         self.generate_on_stop = Chip("Generate on stop", on_change=lambda on: self._run(generate_on_stop=on))
         self.use_cache = Chip("Use cache", on_change=lambda on: self._run(use_cache=on))
         self.cache_images = Chip("Cache images", on_change=lambda on: self._run(cache_images=on))
-        chips_row = flow(self.skip_paid, self.number_chapters, self.generate_on_stop, self.use_cache, self.cache_images)
+        self.author_notices = Chip("Download Author Notices", on_change=lambda on: context.update_settings(
+            lambda s: replace(s, npia=replace(s.npia, include_notices=on))))
+        self.author_notices.setToolTip("Include NovelPia author notices when downloading with the native engine.")
+        chips_row = flow(self.skip_paid, self.number_chapters, self.generate_on_stop, self.use_cache,
+                         self.cache_images, self.author_notices)
 
         # Output -----------------------------------------------------------------------
         self.folder = QLineEdit()
@@ -284,6 +291,7 @@ class DownloadPage(QWidget):
         layout.addLayout(self.detected_holder)
         layout.addWidget(section("Output formats"))
         layout.addWidget(formats_row)
+        layout.addWidget(self.separate_txt_row)
         layout.addWidget(self.export_layout_row)
         layout.addWidget(section("Speed"))
         layout.addWidget(self.scope)
@@ -477,6 +485,10 @@ class DownloadPage(QWidget):
         for fmt, chip in self.format_chips.items():
             chip.set_quietly(fmt in run.formats)
             chip.setVisible(not (npia and fmt not in NPIA_FORMATS))
+        self.separate_txt.set_quietly(run.separate_txt)
+        self.separate_txt_row.setVisible("txt" in run.formats)
+        self.author_notices.set_quietly(s.npia.include_notices)
+        self.author_notices.setVisible(any(src == NPIA for _line, src in self._lines))
         self.export_layout_row.setVisible("folder" in run.formats or "zip" in run.formats)
         self.manga_layout.set_quietly(not s.images.webtoon_export)
         self.webtoon_layout.set_quietly(s.images.webtoon_export)

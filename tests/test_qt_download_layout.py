@@ -92,3 +92,53 @@ def test_the_log_text_is_ten_points_at_the_base_size(window):
             assert view.font().pointSizeF() == size, factor
     finally:
         ui_scale.set_factor(1.0)
+
+
+
+def test_separate_txt_is_available_on_download_page_and_uses_source_settings(window):
+    page = window.download
+    page.input.clear()
+    page._detect()
+    page._run(formats=("epub",), separate_txt=False)
+    assert page.separate_txt_row.isHidden()
+    page.format_chips["txt"].click()
+    assert not page.separate_txt_row.isHidden()
+    assert not page.separate_txt.isChecked()
+    page.separate_txt.click()
+    assert page.context.settings.shared.separate_txt
+    page.input.setPlainText("https://novelpia.com/novel/12345")
+    page._detect()
+    assert page._source == "npia"
+    page._run(formats=("txt",), separate_txt=False)
+    assert not page.separate_txt_row.isHidden()
+    assert not page.separate_txt.isChecked()
+    page.separate_txt.click()
+    assert page.context.settings.effective("npia").separate_txt
+    page.separate_txt.click()
+    assert not page.context.settings.effective("npia").separate_txt
+    assert page.context.settings.shared.separate_txt
+
+
+def test_author_notices_are_shown_for_npia_urls_and_synced(window):
+    from dataclasses import replace
+
+    page = window.download
+    page.input.clear()
+    page._detect()
+    assert page.author_notices.isHidden()
+    page.input.setPlainText("https://novelpia.com/novel/12345")
+    page._detect()
+    assert page._source == "npia"
+    assert not page.author_notices.isHidden()
+    original = page.context.settings.npia.include_notices
+    assert page.author_notices.isChecked() == original
+    page.author_notices.click()
+    assert page.context.settings.npia.include_notices != original
+    page.context.update_settings(lambda s: replace(s, npia=replace(s.npia, include_notices=original)))
+    assert page.author_notices.isChecked() == original
+    page.input.setPlainText("https://example.com/book\nhttps://novelpia.com/novel/12345")
+    page._detect()
+    assert not page.author_notices.isHidden()
+    page.input.setPlainText("https://example.com/book")
+    page._detect()
+    assert page.author_notices.isHidden()
