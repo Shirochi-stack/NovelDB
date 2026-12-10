@@ -320,14 +320,23 @@ def test_save_button_animates_then_settles(qtbot):
     qtbot.waitUntil(lambda: button.text() == "Save", timeout=2000)
 
 
-def test_separate_txt_lives_in_settings_text_and_pdf(window, context):
+def test_separate_txt_is_synced_between_download_and_settings(window, context):
     from PySide6.QtWidgets import QCheckBox
 
-    assert not hasattr(window.download, "separate_txt")
+    page = window.download
+    page.input.clear()
+    page._detect()
+    page._run(formats=("txt",), separate_txt=False)
+    assert not page.separate_txt_row.isHidden()
     form = window.settings_page.forms["Text and PDF"]
     box = next(b for b in form.findChildren(QCheckBox) if b.text().startswith("Separate TXT files"))
+    assert not box.isChecked()
     box.click()
     assert context.settings.shared.separate_txt is True
+    assert page.separate_txt.isChecked()
+    page.separate_txt.click()
+    assert context.settings.shared.separate_txt is False
+    assert not box.isChecked()
 
 
 def test_log_is_a_column_on_download_and_a_bottom_panel_elsewhere(window, qtbot):

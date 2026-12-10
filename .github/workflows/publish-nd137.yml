@@ -11,7 +11,7 @@ permissions:
   actions: write
 concurrency:
   group: publish-nd137
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -30,6 +30,15 @@ jobs:
           fi
           if ! gh api "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
             gh api "repos/$REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+          else
+            old=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha)
+            if [ "$old" != "$GITHUB_SHA" ]; then
+              # Only move an unpublished, empty draft from the known failed build.
+              [ "$old" = "5b8e15acfb2f93c8ba6e4e9499fce6f05deaa2a3" ]
+              [ "$(gh release view "$TAG" --repo "$REPO" --json isDraft -q .isDraft)" = true ]
+              [ "$(gh release view "$TAG" --repo "$REPO" --json assets -q '.assets | length')" = 0 ]
+              gh api -X PATCH "repos/$REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            fi
           fi
           if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$REPO" --draft --verify-tag --title ND137 --notes "Desktop: Restored Separate TXT files and Download Author Notices options. Desktop and mobile: Fixed Rbooks chapter extraction and prevented title-only downloads."
