@@ -401,7 +401,7 @@ final class RbooksRun: @unchecked Sendable {
         }
         if !ready { return .failed(ref, message: "the viewer did not finish drawing") }
 
-        let options: [String: Any] = ["fallbackTitle": ref.title, "chapterIndex": ref.index]
+        let options: [String: Any] = ["fallbackTitle": ref.title, "bookTitle": book.title, "chapterIndex": ref.index]
         let reply = try await page.hardOptionalObject("rbooks.extract(\(HardScripts.json(options)))")
         guard let reply else { return try await emptyExtraction(page, ref) }
         let extract = RbooksExtract(reply)
@@ -416,7 +416,7 @@ final class RbooksRun: @unchecked Sendable {
         let host = (await page.currentURL())?.host ?? ""
         let bookID = RbooksSite.bookID(url)
         guard host == RbooksSite.domain || host == "www." + RbooksSite.domain, !bookID.isEmpty else { return nil }
-        let options: [String: Any] = ["bookId": bookID, "fallbackTitle": ref.title, "chapterIndex": ref.index]
+        let options: [String: Any] = ["bookId": bookID, "fallbackTitle": ref.title, "bookTitle": book.title, "chapterIndex": ref.index]
         guard let reply = try? await page.hardObject("rbooks.apiChapter(\(HardScripts.json(options)))") else { return nil }
         switch reply.string("status") {
         case "ok":

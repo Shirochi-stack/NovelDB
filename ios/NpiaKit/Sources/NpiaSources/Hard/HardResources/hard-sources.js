@@ -3082,7 +3082,9 @@
     // series title only; the document title names the episode and is server-rendered, so it is ready
     // before the content.
     const pageTitle = (document.title || '').replace(/\s*[-|]\s*리디(?:북스)?\s*$/, '').trim();
-    return cleanViewer(source.cloneNode(true), options, pageTitle);
+    const holder = source.cloneNode(true);
+    const extract = cleanViewer(holder, options, pageTitle);
+    return hasChapterBody(holder, extract, options) ? extract : null;
   };
 
   /**
@@ -3127,17 +3129,46 @@
     if (!spines.length) return { status: 'fallback' };
     const parts = await Promise.all(spines.map((url) => fetch(url).then((r) => r.json()).then((j) => (j && j.value) || null)
       .catch(() => null)));
-    if (parts.some((part) => part === null)) return { status: 'fallback' };
+    if (parts.some((part) => typeof part !== 'string')) return { status: 'fallback' };
     const holder = document.createElement('div');
     for (const part of parts) {
       const parsed = new DOMParser().parseFromString(part, 'text/html');
       for (const child of [...parsed.body.childNodes]) holder.appendChild(document.importNode(child, true));
     }
     const extract = cleanViewer(holder, options, '');
-    if (!extract.contentText && !extract.images.length) return { status: 'fallback' };
+    if (!hasChapterBody(holder, extract, options)) return { status: 'fallback' };
     // The catalog's episode name: the file's own heading is often only "#2".
     extract.title = ((options && options.fallbackTitle) || '').trim() || extract.title;
     return { status: 'ok', extract };
+  };
+
+  /** Match the desktop body check: title pages and empty spines are not successful chapters. */
+  const hasChapterBody = function (holder, extract, options) {
+    if (extract.images.length) return true; // legitimate image-only episodes
+    const copy = holder.cloneNode(true);
+    copy.querySelectorAll('script,style,iframe,object,embed,title,head,h1,h2,h3,h4,h5,h6,.chapter-header,.content_footer')
+      .forEach((node) => node.remove());
+    const norm = (value) => stripInvisible(String(value || '')).normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+    const titles = new Set();
+    for (const raw of [options && options.bookTitle, options && options.fallbackTitle, extract.title]) {
+      const title = String(raw || '').trim();
+      const base = title.replace(/\s*(?:제\s*)?\d+\s*(?:화|회|권|편|장)\s*$/, '').trim();
+      const unqualified = base.replace(/\s*\([^)]*(?:개정판|세\s*이용가)[^)]*\)\s*$/, '').trim();
+      for (const value of [title, base, unqualified]) if (value) titles.add(norm(value));
+    }
+    // Keep inline spans together while separating adjacent block titles and prose.
+    copy.querySelectorAll('p,div,article,section,li,blockquote,pre,br').forEach((node) => {
+      node.before(document.createTextNode('\n'));
+      node.after(document.createTextNode('\n'));
+    });
+    for (const line of stripInvisible(copy.textContent).split(/\n+/)) {
+      const text = line.trim();
+      if (!text || titles.has(norm(text))) continue;
+      if (/^(?:제\s*)?#?\d+\s*(?:화|회|권|편|장)?[.!]?$/.test(text)) continue;
+      if (/^(?:episode|chapter|ep\.?)\s*\d+[.!]?$/i.test(text)) continue;
+      if (/[\p{L}\p{N}]/u.test(text)) return true;
+    }
+    return false;
   };
 
   /** A viewer's (or the API's) content as {title, content, contentText, images}: the markup cleaned for the EPUB. */

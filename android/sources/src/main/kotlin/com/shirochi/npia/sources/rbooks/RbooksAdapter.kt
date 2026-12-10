@@ -386,7 +386,7 @@ class RbooksAdapter internal constructor(
             if (!ready) return ChapterResult.Failed(ref, "the viewer did not finish drawing")
 
             val extract = page.hard<RbooksExtract?>(
-                "rbooks.extract(${buildJsonObject { put("fallbackTitle", ref.title); put("chapterIndex", ref.index) }})",
+                "rbooks.extract(${buildJsonObject { put("fallbackTitle", ref.title); put("bookTitle", book.title); put("chapterIndex", ref.index) }})",
             )
             if (extract == null || extract.content.isBlank()) {
                 val wall = page.hard<RbooksWall>("rbooks.accessWall()")
@@ -404,7 +404,7 @@ class RbooksAdapter internal constructor(
             val host = HttpSourceSupport.host(page.currentUrl().orEmpty()).removePrefix("www.")
             val bookId = RbooksSite.bookId(url)
             if (host != RbooksSite.DOMAIN || bookId.isEmpty()) return null
-            val options = buildJsonObject { put("bookId", bookId); put("fallbackTitle", ref.title); put("chapterIndex", ref.index) }
+            val options = buildJsonObject { put("bookId", bookId); put("fallbackTitle", ref.title); put("bookTitle", book.title); put("chapterIndex", ref.index) }
             val reply = runCatching { page.hard<RbooksApiChapter>("rbooks.apiChapter($options)") }.getOrNull() ?: return null
             return when (reply.status) {
                 "ok" -> reply.extract?.takeIf { it.content.isNotBlank() }?.let { buildResult(ref, it) }

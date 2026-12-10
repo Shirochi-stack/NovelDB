@@ -1100,6 +1100,34 @@ def test_an_episode_is_read_through_the_web_viewer_api(context):
     assert 'images/0003_01.png' in extract['content'] and '\u2060' not in extract['content']
 
 
+def test_rbooks_multi_spine_and_title_only_validation(context):
+    page = context.new_page()
+    serve(page, hs.RBOOKS_ORIGIN, rbooks_pages())
+    origin = 'https://webview-cache.example'
+    title = '안개를 삼킨 나비 (15세 개정판)'
+    options = {'bookId': '2259017391', 'bookTitle': title, 'fallbackTitle': title + ' 4화', 'chapterIndex': 4}
+    parts = {
+        '/title.json': '<html><body><h1>안개를 삼킨 나비</h1><p><span>안개를</span> 삼킨 나비</p><p>4화</p></body></html>',
+        '/first.json': '<html><body><p>First synthetic paragraph.</p></body></html>',
+        '/second.json': '<html><body><p>Second synthetic paragraph.</p></body></html>',
+    }
+    page.route(origin + '/**', lambda route: route.fulfill(
+        status=200, json={'value': parts[route.request.url[len(origin):]]},
+        headers={'access-control-allow-origin': '*'}))
+    page.goto(f'{hs.RBOOKS_ORIGIN}/books/6251000001')
+    serve_web_viewer(page, 200, {'success': True, 'data': {'spines': [origin + path for path in parts]}})
+    reply = call(page, 'rbooks.apiChapter', options)
+    assert reply['status'] == 'ok'
+    assert 'First synthetic paragraph.' in reply['extract']['contentText']
+    assert 'Second synthetic paragraph.' in reply['extract']['contentText']
+    assert reply['extract']['content'].index('First synthetic') < reply['extract']['content'].index('Second synthetic')
+    page.unroute(f'{hs.RBOOKS_ORIGIN}/api/web-viewer/generate')
+    serve_web_viewer(page, 200, {'success': True, 'data': {'spines': [origin + '/title.json']}})
+    assert call(page, 'rbooks.apiChapter', options)['status'] == 'fallback'
+    page.set_content('<div class="pages">' + parts['/title.json'].split('<body>')[1].split('</body>')[0] + '</div>')
+    assert call(page, 'rbooks.extract', options) is None
+
+
 def test_the_web_viewer_api_says_locked_or_leaves_it_to_the_viewer(context):
     page = context.new_page()
     serve(page, hs.RBOOKS_ORIGIN, rbooks_pages())
