@@ -5713,6 +5713,15 @@
     // The page's selected option is the audience of a first visit (General: no R19 work); any other
     // choice, "all" (every rating) included, is kept in the address.
     const DEFAULT_AUDIENCE = [...audienceSelect.options].find((option) => option.defaultSelected)?.value || "all";
+    const audienceValues = new Set([...audienceSelect.options].map(option => option.value));
+    function resolveAudience(requested) {
+        if (audienceValues.has(requested)) return requested;
+        try {
+            const saved = localStorage.getItem("noveldb.audience");
+            if (audienceValues.has(saved)) return saved;
+        } catch (_) {}
+        return DEFAULT_AUDIENCE;
+    }
 
     function setBatch(value) {
         const requested = String(value) === "100" ? "90" : String(value);
@@ -7123,7 +7132,10 @@
     sortSelect.addEventListener("change", () => { updateSourceSortOptions(); applyFilters(); });
     orderSelect.addEventListener("change", applyFilters);
     statusSelect.addEventListener("change", applyFilters);
-    audienceSelect.addEventListener("change", applyFilters);
+    audienceSelect.addEventListener("change", () => {
+        try { localStorage.setItem("noveldb.audience", audienceSelect.value); } catch (_) {}
+        applyFilters();
+    });
 
     batchSelect.addEventListener("change", () => {
         setBatch(batchSelect.value);
@@ -8480,7 +8492,7 @@ const worker = new Worker("catalog-worker.js?v=19");
         ensureSortValue(params.sort);
         orderSelect.value = params.order || "desc";
         statusSelect.value = params.status || "all";
-        audienceSelect.value = params.audience || DEFAULT_AUDIENCE;
+        audienceSelect.value = resolveAudience(params.audience);
         setBatch(params.batch || "30");
         currentPage = Math.max(1, parseInt(params.page, 10) || 1);
         if (activeCatalogController) catalogRequestedPage = currentPage;
@@ -8510,6 +8522,7 @@ const worker = new Worker("catalog-worker.js?v=19");
 
     function restoreState() {
         const params = parseHash(window.location.hash);
+        audienceSelect.value = resolveAudience(params.audience);
         if (Object.keys(params).length === 0) return false;
 
         if (params.author) {
@@ -8522,7 +8535,6 @@ const worker = new Worker("catalog-worker.js?v=19");
         if (params.sort) ensureSortValue(params.sort);
         if (params.order) orderSelect.value = params.order;
         if (params.status) statusSelect.value = params.status;
-        if (params.audience) audienceSelect.value = params.audience;
         if (params.batch) setBatch(params.batch);
         if (params.page) currentPage = Math.max(1, parseInt(params.page, 10) || 1);
         if (params.src === "all" || SOURCES[params.src]) sourceSelect.value = params.src;
