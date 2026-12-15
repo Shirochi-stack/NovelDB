@@ -23594,14 +23594,101 @@ async (items) => {
         self.log(f"[BKR] {book['bookname']} — {len(chapters)} episodes")
         return book
 
+    _BKR_LANGUAGE = 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7'
+
+    # The browser's own client hints, read before the override.
+    _BKR_HINTS = r"""async () => {
+        const data = navigator.userAgentData;
+        if (!data) return null;
+        const more = await data.getHighEntropyValues(
+            ['architecture', 'bitness', 'fullVersionList', 'model', 'platformVersion']).catch(() => ({}));
+        return {brands: data.brands, platform: data.platform, ...more};
+    }"""
+
     @staticmethod
-    def _bkr_reader_request(route):
+    def _bkr_chrome_brands(major):
+        """Chrome's brand list for a major version, GREASE entry included.
+
+        Chrome derives the fake brand, its version and the list order from
+        the major version. The site checks that the list is one Chrome
+        would send, so a made-up entry gets the decoy text.
+        """
+        seed = int(major) if str(major).isdigit() else 0
+        chars = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_']
+        grease = (f'Not{chars[seed % len(chars)]}A{chars[(seed + 1) % len(chars)]}Brand',
+                  ['8', '99', '24'][seed % 3])
+        listed = [grease, ('Chromium', str(major)), ('Google Chrome', str(major))]
+        order = [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)][seed % 6]
+        shuffled = [None] * 3
+        for item, slot in zip(listed, order):
+            shuffled[slot] = item
+        return shuffled
+
+    @classmethod
+    def _bkr_identity(cls, ua, hints=None):
+        """CDP user agent override that looks like regular desktop Chrome.
+
+        The site only issues the ticket for the real chapter body to a
+        browser whose client hints match a real Chrome and which sends a
+        language. Otherwise every episode carries scrambled decoy text.
+        ``hints`` are the browser's own client hints; only the headless
+        brand name is replaced so the rest stays consistent.
+        """
+        ua = ua.replace('HeadlessChrome/', 'Chrome/')
+        found = re.search(r'Chrome/(\d+)((?:\.\d+)*)', ua)
+        major = found.group(1) if found else '0'
+        full = major + (found.group(2) if found else '')
+        hints = hints if isinstance(hints, dict) else {}
+
+        def rename(rows):
+            return [{'brand': 'Google Chrome' if row.get('brand') == 'HeadlessChrome' else row.get('brand', ''),
+                     'version': str(row.get('version', ''))} for row in rows or [] if isinstance(row, dict)]
+
+        brands = rename(hints.get('brands'))
+        names = {row['brand'] for row in brands}
+        if len(brands) != 3 or not {'Google Chrome', 'Chromium'} <= names:
+            brands = [{'brand': b, 'version': v} for b, v in cls._bkr_chrome_brands(major)]
+        versions = {row['brand']: row['version'] for row in rename(hints.get('fullVersionList'))}
+        full_list = [{'brand': row['brand'], 'version': versions.get(row['brand'])
+                      or (full if row['version'] == major else row['version'] + '.0.0.0')} for row in brands]
+        if sys.platform == 'darwin':
+            system, version = 'macOS', '15.0.0'
+        elif sys.platform.startswith('linux'):
+            system, version = 'Linux', ''
+        else:
+            system, version = 'Windows', '15.0.0'
+        return {
+            'userAgent': ua,
+            'acceptLanguage': 'ko-KR,ko,en-US,en',
+            'userAgentMetadata': {
+                'brands': brands,
+                'fullVersionList': full_list,
+                'fullVersion': next((row['version'] for row in full_list if row['brand'] == 'Google Chrome'), full),
+                'platform': hints.get('platform') or system,
+                'platformVersion': hints.get('platformVersion') or version,
+                'architecture': hints.get('architecture') or (
+                    'arm' if system == 'macOS' and platform.machine() == 'arm64' else 'x86'),
+                'model': hints.get('model') or '',
+                'mobile': False,
+                'bitness': hints.get('bitness') or '64',
+            },
+        }
+
+    @classmethod
+    def _bkr_reader_request(cls, route):
         # Fallback for browser adapters without a Chromium session.
-        headers = route.request.headers
-        ua = headers.get('user-agent', '')
-        if 'HeadlessChrome/' in ua:
-            return route.fallback(headers={**headers, 'user-agent': ua.replace('HeadlessChrome/', 'Chrome/')})
-        return route.fallback()
+        headers = dict(route.request.headers)
+        changed = False
+        for name in ('user-agent', 'sec-ch-ua'):
+            value = headers.get(name, '')
+            if 'HeadlessChrome' in value:
+                headers[name] = (value.replace('HeadlessChrome/', 'Chrome/') if name == 'user-agent'
+                                 else value.replace('HeadlessChrome', 'Google Chrome'))
+                changed = True
+        if not headers.get('accept-language'):
+            headers['accept-language'] = cls._BKR_LANGUAGE
+            changed = True
+        return route.fallback(headers=headers) if changed else route.fallback()
 
     @timed_chapter
     def _bkr_parse_chapter(self, url, name, page=None):
@@ -23654,9 +23741,11 @@ async (items) => {
             try:
                 ua = target.evaluate('navigator.userAgent')
                 session = target.context.new_cdp_session(target)
-                session.send('Network.setUserAgentOverride', {
-                    'userAgent': ua.replace('HeadlessChrome/', 'Chrome/'),
-                })
+                try:
+                    hints = target.evaluate(self._BKR_HINTS)
+                except Exception:
+                    hints = None
+                session.send('Network.setUserAgentOverride', self._bkr_identity(ua, hints))
             except Exception as exc:
                 if session is not None:
                     try:

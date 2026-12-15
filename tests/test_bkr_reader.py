@@ -24,7 +24,12 @@ def test_bkr_headless_reader_route_is_temporary(brand):
         headers = route.request.all_headers()
         ua = headers["user-agent"]
         seen.append(ua)
-        headless = "HeadlessChrome" in ua or "HeadlessChrome" in headers.get("sec-ch-ua", "")
+        # The site serves decoy text unless the client hints match regular
+        # Chrome and a language is sent.
+        headless = ("HeadlessChrome" in ua or "HeadlessChrome" in headers.get("sec-ch-ua", "")
+                    or not headers.get("accept-language"))
+        if "/1-ep-" in route.request.url:
+            assert '"Google Chrome"' in headers["sec-ch-ua"]
         text = "힣" * 500 if headless else PROSE
         route.fulfill(content_type="text/html; charset=utf-8", body=f'<article class="novel-reader"><p>{text}</p></article>')
 
@@ -40,6 +45,22 @@ def test_bkr_headless_reader_route_is_temporary(brand):
         page.goto(URL)
         assert seen == [original.replace("HeadlessChrome/", "Chrome/")] * 2 + [original]
         browser.close()
+
+
+def test_bkr_identity_matches_real_chrome_brands():
+    # Real Chrome 158 sends exactly this list; the site rejects made-up ones.
+    assert ExternalScraper._bkr_chrome_brands(158) == [
+        ("Chromium", "158"), ("Not.A/Brand", "24"), ("Google Chrome", "158")]
+    assert ExternalScraper._bkr_chrome_brands(141) == [
+        ("Google Chrome", "141"), ("Not?A_Brand", "8"), ("Chromium", "141")]
+    headless = {"brands": [{"brand": "HeadlessChrome", "version": "148"}, {"brand": "Chromium", "version": "148"},
+                           {"brand": "Not/A)Brand", "version": "99"}], "platform": "Windows"}
+    identity = ExternalScraper._bkr_identity("Mozilla/5.0 HeadlessChrome/148.0.1.2 Safari/537.36", headless)
+    assert identity["userAgent"] == "Mozilla/5.0 Chrome/148.0.1.2 Safari/537.36"
+    assert identity["acceptLanguage"]
+    assert [b["brand"] for b in identity["userAgentMetadata"]["brands"]] == ["Google Chrome", "Chromium", "Not/A)Brand"]
+    fallback = ExternalScraper._bkr_identity("Mozilla/5.0 HeadlessChrome/158.0.0.0 Safari/537.36")
+    assert fallback["userAgentMetadata"]["brands"][1] == {"brand": "Not.A/Brand", "version": "24"}
 
 
 def test_bkr_prose_and_image_references():
