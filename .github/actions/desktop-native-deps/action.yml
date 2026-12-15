@@ -38,7 +38,9 @@ runs:
       if: inputs.os == 'macos'
       shell: bash
       run: |
-        brew install pango cairo gdk-pixbuf libffi harfbuzz fontconfig freetype fribidi
+        # Intel runner images ship a Python whose files (bin/idle3.15) block
+        # linking Homebrew's own python@3.15, which pango pulls in.
+        brew install --overwrite pango cairo gdk-pixbuf libffi harfbuzz fontconfig freetype fribidi
         echo "DYLD_FALLBACK_LIBRARY_PATH=$(brew --prefix)/lib:${DYLD_FALLBACK_LIBRARY_PATH:-/usr/lib}" >> "$GITHUB_ENV"
 
     - name: Pango, Qt runtime libraries and appimagetool (Linux)
