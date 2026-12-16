@@ -143,7 +143,8 @@ jobs:
     needs: [preflight, test]
     name: build (${{ matrix.variant }}, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    # Homebrew has no bottles for Intel macOS, so its native libraries build from source.
+    timeout-minutes: ${{ inputs.os == 'macos' && matrix.arch == 'x86_64' && 240 || 120 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.preflight.outputs.matrix) }}
