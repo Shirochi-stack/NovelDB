@@ -44,7 +44,20 @@ runs:
         # (no self-update, no upgrades of installed ones such as harfbuzz) so
         # nothing has to compile from source.
         export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
-        brew install --overwrite pango cairo gdk-pixbuf libffi harfbuzz fontconfig freetype fribidi
+        # --overwrite covers only the named formulae, not a dependency such as
+        # python@3.15. Drop the runner's own python.org command links first.
+        prefix=$(brew --prefix)
+        for link in "$prefix"/bin/*3.1[0-9]*; do
+          [ -L "$link" ] && case "$(readlink "$link")" in *Python.framework*) rm -f "$link" ;; esac
+        done
+        formulae="pango cairo gdk-pixbuf libffi harfbuzz fontconfig freetype fribidi"
+        if ! brew install --overwrite $formulae; then
+          for keg in $(brew list --formula); do
+            brew link --overwrite "$keg" >/dev/null 2>&1 || true
+          done
+          brew install --overwrite $formulae
+        fi
+        brew list pango >/dev/null
         echo "DYLD_FALLBACK_LIBRARY_PATH=$(brew --prefix)/lib:${DYLD_FALLBACK_LIBRARY_PATH:-/usr/lib}" >> "$GITHUB_ENV"
 
     - name: Pango, Qt runtime libraries and appimagetool (Linux)
