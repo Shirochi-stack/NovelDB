@@ -40,6 +40,10 @@ runs:
       run: |
         # Intel runner images ship a Python whose files (bin/idle3.15) block
         # linking Homebrew's own python@3.15, which pango pulls in.
+        # Homebrew no longer builds Intel bottles: keep the runner's formulae
+        # (no self-update, no upgrades of installed ones such as harfbuzz) so
+        # nothing has to compile from source.
+        export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
         brew install --overwrite pango cairo gdk-pixbuf libffi harfbuzz fontconfig freetype fribidi
         echo "DYLD_FALLBACK_LIBRARY_PATH=$(brew --prefix)/lib:${DYLD_FALLBACK_LIBRARY_PATH:-/usr/lib}" >> "$GITHUB_ENV"
 
