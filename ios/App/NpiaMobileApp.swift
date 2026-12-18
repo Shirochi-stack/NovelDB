@@ -8,6 +8,7 @@ struct NpiaMobileApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .modifier(KpageSignInAlert()) // a kpage sign-in's code question, on any screen
                 .environment(model)
                 .appTheme()
         }

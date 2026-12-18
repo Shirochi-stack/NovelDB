@@ -164,6 +164,14 @@ class Prompts:
     def warn(self, title: str, text: str) -> None:
         return None
 
+    def ask_text(self, title: str, text: str) -> Optional[str]:
+        """A line the person types (a verification code), or None. Headless: None."""
+        return None
+
+    def notify(self, title: str, text: str) -> None:
+        """Tell the person something without waiting for them."""
+        return None
+
 
 SAVED_PREFIX = "✅ Saved: "
 

@@ -954,6 +954,84 @@ final class AppModel {
         message = "Signed out of sfc"
     }
 
+    // MARK: - kpage login
+
+    // The saved account signs the app's browser in, in a page nobody sees. A verification step comes
+    // back as `kpageAsk`, which the root view shows as an alert.
+
+    /// A question the kpage sign-in has: the code the site sent (`code`), or a note to approve on the phone.
+    struct KpageAsk: Identifiable {
+        let id = UUID()
+        let code: Bool
+        let text: String
+    }
+
+    var kpageAsk: KpageAsk?
+    @ObservationIgnored private var kpageReply: CheckedContinuation<String?, Never>?
+    private(set) var kpageWorking = false
+    private(set) var kpageStatus = ""
+
+    var kpageAccount: String { _ = sessionVersion; return secrets.string(for: .kpageAccount) ?? "" }
+    var kpageHasPassword: Bool { _ = sessionVersion; return !(secrets.string(for: .kpagePassword) ?? "").isEmpty }
+
+    /// Keeps the account (and the password, when one is typed) in the Keychain.
+    func saveKpageAccount(_ account: String, password: String) {
+        let trimmed = account.trimmingCharacters(in: .whitespaces)
+        secrets.set(trimmed.isEmpty ? nil : trimmed, for: .kpageAccount)
+        if !password.isEmpty { secrets.set(password, for: .kpagePassword) }
+        sessionVersion += 1
+    }
+
+    func forgetKpageAccount() {
+        secrets.set(nil, for: .kpageAccount)
+        secrets.set(nil, for: .kpagePassword)
+        kpageStatus = ""
+        sessionVersion += 1
+    }
+
+    /// The person's answer to `kpageAsk` (nil: cancelled, or the note was dismissed).
+    func answerKpage(_ code: String?) {
+        let reply = kpageReply
+        kpageReply = nil
+        kpageAsk = nil
+        reply?.resume(returning: code)
+    }
+
+    fileprivate func askKpageCode(_ prompt: String) async -> String? {
+        answerKpage(nil) // an older question is over
+        return await withCheckedContinuation { continuation in
+            kpageReply = continuation
+            kpageAsk = KpageAsk(code: true, text: prompt)
+        }
+    }
+
+    fileprivate func showKpageApproval(_ prompt: String) {
+        kpageAsk = KpageAsk(code: false, text: prompt)
+    }
+
+    func signInToKpage() async {
+        guard !kpageWorking else { return }
+        kpageWorking = true
+        kpageStatus = "Signing in…"
+        let outcome = await KpageSignIn.signIn(
+            web: web, profile: BrowserProfile.name,
+            user: secrets.string(for: .kpageAccount) ?? "", password: secrets.string(for: .kpagePassword) ?? "",
+            prompter: KpagePrompter(model: self))
+        if kpageAsk?.code == false { kpageAsk = nil } // the phone note is done with
+        kpageWorking = false
+        let said: String
+        if !outcome.signedIn {
+            said = "Not signed in: \(outcome.reason)"
+        } else if !outcome.account.isEmpty {
+            said = "Signed in to kpage as \(outcome.account)"
+        } else {
+            said = "Signed in to kpage"
+        }
+        kpageStatus = said
+        sessionVersion += 1
+        message = said
+    }
+
     // MARK: - Enter App: tapas and webtoons
 
     // Credential logins for sites the generic engine downloads; the cookie lives in the shared cookie store
@@ -1189,4 +1267,12 @@ struct CatalogBook: Equatable {
     var title: String
     var url: String?
     var author: String = ""
+}
+
+/// The kpage sign-in's questions, passed to the app model (and from there to the root view's alert).
+private struct KpagePrompter: KpageSignInPrompter {
+    let model: AppModel
+
+    func code(_ prompt: String) async -> String? { await model.askKpageCode(prompt) }
+    func approve(_ prompt: String) async { await model.showKpageApproval(prompt) }
 }

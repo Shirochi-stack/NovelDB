@@ -315,3 +315,113 @@ def test_auto_purchase_signs_in_again_and_asks_once_more(scraper):
     chapter = {"url": f"{site}/content/7/viewer/99", "name": "c4"}
     assert scraper.kpage_auto_purchase(chapter) is True
     assert signed == ["name@example.com"] and answers == []
+
+
+class CodePage(SignInPage):
+    """After the password the site asks for a code it sent, or for an approval on the phone."""
+
+    def __init__(self, scraper, step="code", right="123456"):
+        super().__init__(scraper, outcome="verify")
+        self.step = step
+        self.right = right
+        self.entered = []
+        self.waited = 0
+
+    def evaluate(self, script, *args):
+        if script == self.scraper._KPAGE_VERIFY_STEP_JS:
+            if self.step == "approve":
+                self.waited += 1
+                if self.waited > 3:  # approved on the phone meanwhile
+                    self.signed_in, self.url = True, f"https://page.{self.domain}/"
+                return {"approve": True, "prompt": "Approve on your phone"}
+            return {"code": 1, "prompt": "Enter the code we sent", "error": "Wrong code" if self.entered else ""}
+        return super().evaluate(script, *args)
+
+    def locator(self, selector):
+        if selector.startswith("[data-nd-code"):
+            return SimpleNamespace(first=SimpleNamespace(fill=self.entered.append, press=lambda key: None))
+        if selector.startswith("button") and self.entered:
+            def click():
+                if self.entered[-1] == self.right:
+                    self.signed_in, self.url = True, f"https://page.{self.domain}/"
+
+            found = SimpleNamespace(count=lambda: 1, filter=lambda **_: found)
+            found.first = SimpleNamespace(click=click)
+            return found
+        return super().locator(selector)
+
+
+def test_a_verification_code_is_asked_for_and_entered(scraper):
+    asked = []
+    scraper.kpage_verifier = lambda kind, profile, account, prompt: asked.append((kind, profile, account, prompt)) \
+        or ("000000" if len(asked) == 1 else "123 456")
+    page = scraper._page = CodePage(scraper)
+    assert scraper.kpage_sign_in("name@example.com", "pw") == ""
+    assert page.entered == ["000000", "123456"]  # a wrong code is asked for again, spaces dropped
+    assert asked[0][:3] == ("code", 3, "name@example.com") and "code we sent" in asked[0][3]
+    assert "Wrong code" in asked[1][3]
+
+
+def test_a_verification_code_nobody_enters_ends_the_sign_in(scraper):
+    scraper._page = CodePage(scraper)
+    assert "only you can enter" in scraper.kpage_sign_in("name@example.com", "pw")  # no app to ask
+    scraper.kpage_verifier = lambda *args: None
+    scraper._page = CodePage(scraper)
+    assert "not entered" in scraper.kpage_sign_in("name@example.com", "pw")
+
+
+def test_an_approval_on_the_phone_is_announced_and_waited_for(scraper):
+    asked = []
+    scraper.kpage_verifier = lambda kind, *rest: asked.append(kind)
+    scraper._page = CodePage(scraper, step="approve")
+    assert scraper.kpage_sign_in("name@example.com", "pw") == ""
+    assert asked == ["approve"]  # said once, not on every check
+
+
+def test_log_in_signs_each_profile_in_and_says_how_it_went(scraper, monkeypatch):
+    told, switched = [], []
+    monkeypatch.setattr(scraper, "kpage_switch_profile", lambda number: switched.append(number) or True)
+    monkeypatch.setattr(scraper, "kpage_sign_in", lambda user, password: "" if switched[-1] == 1 else "a captcha")
+    monkeypatch.setattr(scraper, "kpage_account", lambda fresh=False: "one@example.com")
+    monkeypatch.setattr(scraper, "cleanup", lambda: None)
+    results = scraper.kpage_sign_in_profiles([1, 2], progress=lambda number, text: told.append((number, text)))
+    assert results == {1: "", 2: "a captcha"} and switched == [1, 2]
+    assert (1, "Signed in as one@example.com.") in told and (2, "Not signed in: a captcha.") in told
+
+@protected
+def test_the_kpage_login_page_signs_every_profile_in(tmp_path, monkeypatch, qtbot):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("NOVELDB_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("NPIA_BROWSER_DATA_DIR", str(tmp_path / "data"))
+    from concurrent.futures import Future
+    from dataclasses import replace
+
+    from noveldb.core.external import profile_accounts
+    from noveldb.qt.context import AppContext
+    from noveldb.qt.pages.settings import kpage_form
+
+    context = AppContext(start_workers=False)
+    context.update_settings(lambda s: replace(s, sources=replace(s.sources, browser_profiles=3)))
+    profile_accounts.remember(1, "one@example.com")
+    saved_logins.save("kpage", 3, "three@example.com", "pw")
+    asked = []
+
+    class Worker:
+        def submit(self, call, log=None):
+            done = Future()
+            done.set_result(call(SimpleNamespace(kpage_sign_in_profiles=lambda numbers, progress: (
+                asked.extend(numbers), [progress(n, "Signed in.") for n in numbers], {n: "" for n in numbers})[-1])))
+            return done
+
+    context.browser = Worker()
+    form = kpage_form(context)
+    qtbot.addWidget(form)
+    form.refresh()
+    table, log_in, summary = form.kpage_log_in
+    rows = [table.topLevelItem(i).text(1) for i in range(table.topLevelItemCount())]
+    assert rows == ["one@example.com", "three@example.com"]  # profile 2 has nothing to sign in with
+    assert log_in.isEnabled()
+    log_in.click()
+    qtbot.waitUntil(lambda: "2 of 2" in summary.text())
+    assert asked == [1, 3] and table.topLevelItem(0).text(2) == "Signed in."
+    context._save_timer.stop()

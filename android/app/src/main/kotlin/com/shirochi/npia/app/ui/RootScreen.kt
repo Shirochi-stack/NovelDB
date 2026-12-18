@@ -121,6 +121,7 @@ fun RootScreen(model: AppViewModel) {
     LaunchedEffect(Unit) {
         manager.messages.collect { snackbar.showSnackbar(it) }
     }
+    KpageSignInDialog(model)
     BackHandler {
         focusManager.clearFocus()
         model.back()
@@ -252,6 +253,7 @@ fun RootScreen(model: AppViewModel) {
                 Route.Engines -> EngineSettingsScreen(model)
                 Route.AppUpdates -> AppUpdatesScreen(model)
                 Route.Npia -> NpiaSettingsScreen(model)
+                Route.Kpage -> KpageLoginScreen(model)
                 Route.EnterApp -> EnterAppScreen(model)
                 Route.TagSearch -> TagSearchScreen(model)
                 Route.Images -> ImageSettingsScreen(model)

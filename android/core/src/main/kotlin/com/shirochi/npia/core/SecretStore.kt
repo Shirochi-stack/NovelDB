@@ -14,6 +14,9 @@ value class SecretKey(val raw: String) {
         val NPIA_EMAIL = SecretKey("npia.email")
         val NPIA_PASSWORD = SecretKey("npia.password")
         val NPIA_LOGIN_KEY = SecretKey("npia.loginkey")
+        /** The kpage login of Settings: the account the app's browser signs in with. */
+        val KPAGE_ACCOUNT = SecretKey("kpage.account")
+        val KPAGE_PASSWORD = SecretKey("kpage.password")
         val GOOGLE_DRIVE_REFRESH_TOKEN = SecretKey("upload.gdrive.refresh")
 
         fun source(id: SourceId, name: String) = SecretKey("${id.raw}.$name")

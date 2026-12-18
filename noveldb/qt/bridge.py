@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from PySide6.QtCore import QObject, Qt, Signal, Slot
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
 from noveldb.core.events import JobEvents, LogPump, Prompts
 
@@ -100,6 +100,13 @@ class QtPrompts(QObject, Prompts):
     def warn(self, title, text):
         self._ask("warn", title=title, text=text)
 
+    def ask_text(self, title, text):
+        answer = self._ask("text", title=title, text=text)
+        return answer.strip() if isinstance(answer, str) and answer.strip() else None
+
+    def notify(self, title, text):
+        self.requested.emit(PromptRequest("notice", {"title": title, "text": text}))  # not waited for
+
     @Slot(object)
     def _answer(self, request: PromptRequest) -> None:
         parent = self._parent()
@@ -116,6 +123,16 @@ class QtPrompts(QObject, Prompts):
             elif request.kind == "confirm":
                 answer = QMessageBox.question(parent, a.get("title") or "", a.get("text") or "")
                 request.future.set_result(answer == QMessageBox.Yes)
+            elif request.kind == "text":
+                typed, ok = QInputDialog.getText(parent, a.get("title") or "", a.get("text") or "")
+                request.future.set_result(typed if ok else None)
+            elif request.kind == "notice":
+                box = QMessageBox(QMessageBox.Information, a.get("title") or "", a.get("text") or "",
+                                  QMessageBox.Ok, parent)
+                box.setAttribute(Qt.WA_DeleteOnClose)
+                box.setModal(False)
+                box.show()  # the browser keeps waiting for the phone meanwhile
+                request.future.set_result(None)
             else:
                 QMessageBox.warning(parent, a.get("title") or "", a.get("text") or "")
                 request.future.set_result(None)

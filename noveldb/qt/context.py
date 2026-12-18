@@ -98,7 +98,8 @@ class AppContext(QObject):
         from npia_auth import NpiaAuth
 
         self.auth = NpiaAuth()
-        self.browser = BrowserWorker(log=lambda text: self.hub.log("", text)) if start_workers else None
+        self.browser = BrowserWorker(scraper_factory=self._make_scraper, log=lambda text: self.hub.log("", text)) \
+            if start_workers else None
         # The Catalog reader's own browser (noveldb.core.external.reader_scraper): reading a book never
         # waits for a download that has the downloader's browser.
         from noveldb.core.external.reader_scraper import reader_scraper
@@ -122,6 +123,27 @@ class AppContext(QObject):
         self._library_timer.timeout.connect(self.refresh_library_background)
         self._library_timer.start()
         QTimer.singleShot(2000, self.refresh_library_background)
+
+    def _make_scraper(self, logger):
+        """The downloader's scraper, which asks here for the codes a kpage sign-in needs."""
+        from external_scraper import ExternalScraper
+
+        scraper = ExternalScraper(logger=logger)
+        scraper.kpage_verifier = self.kpage_verify
+        return scraper
+
+    def kpage_verify(self, kind: str, profile: int, account: str, prompt: str):
+        """A kpage sign-in's verification step (browser worker thread): the code, or a notice."""
+        who = f"Browser profile #{profile}" + (f" ({account})" if account else "")
+        if kind == "code":
+            return self.prompts.ask_text(
+                f"kpage verification code: profile #{profile}",
+                f"{who}\n\nkpage sent a verification code to finish signing in. Enter it here.\n\n{prompt}".strip())
+        self.prompts.notify(
+            f"kpage sign-in: profile #{profile}",
+            f"{who}\n\nApprove this sign-in on your phone. The app waits for up to 3 minutes."
+            + (f"\n\n{prompt}" if prompt else ""))
+        return None
 
     # -- settings --------------------------------------------------------------------
 

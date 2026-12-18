@@ -14,6 +14,7 @@ struct SettingsView: View {
                 NavigationLink { SourceOptionsForm() } label: { Label("Source options", systemImage: "puzzlepiece") }
                 NavigationLink { SiteEnginesForm() } label: { Label("Site engines", systemImage: "arrow.triangle.branch") }
                 NavigationLink { NpiaSettingsForm() } label: { Label("npia login", systemImage: "person.crop.circle") }
+                NavigationLink { KpageLoginForm() } label: { Label("kpage login", systemImage: "person.badge.key") }
                 NavigationLink { EnterAppView() } label: { Label("Enter App", systemImage: "key") }
             }
             Section("Output") {
@@ -461,6 +462,88 @@ struct AppUpdatesForm: View {
 }
 
 // MARK: - npia
+
+/// kpage login: the saved account, and Log in, which signs the app's browser in without showing it.
+struct KpageLoginForm: View {
+    @Environment(AppModel.self) private var model
+    @State private var account = ""
+    @State private var password = ""
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Account (email or phone number)", text: $account)
+                    .textContentType(.username)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField(model.kpageHasPassword ? "Password (saved)" : "Password", text: $password)
+                    .textContentType(.password)
+                Button(model.kpageWorking ? "Signing in..." : "Save and log in") {
+                    model.saveKpageAccount(account, password: password)
+                    password = ""
+                    Task { await model.signInToKpage() }
+                }
+                .disabled(model.kpageWorking || account.trimmingCharacters(in: .whitespaces).isEmpty
+                          || (password.isEmpty && !model.kpageHasPassword))
+                Text(model.kpageStatus.isEmpty ? (model.kpageHasPassword ? "Account saved." : "No account saved yet.") : model.kpageStatus)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if model.kpageHasPassword || !account.isEmpty {
+                    Button("Forget account", role: .destructive) {
+                        model.forgetKpageAccount()
+                        account = ""
+                        password = ""
+                    }
+                    .disabled(model.kpageWorking)
+                }
+            } header: {
+                Text("Account")
+            } footer: {
+                Text("Log in signs the app's browser in to kpage by itself, without showing the sign-in page; downloads use that sign-in. When kpage sends a verification code, a box asks for it; when it asks you to approve the sign-in on your phone, a message says so and the app waits. Stored only in the iOS Keychain.")
+            }
+        }
+        .themedBackground()
+        .navigationTitle("kpage login")
+        .onAppear { account = model.kpageAccount }
+    }
+}
+
+/// The kpage sign-in's questions, wherever the app is: the code kpage sent, or a note to approve it on the phone.
+struct KpageSignInAlert: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @State private var code = ""
+
+    func body(content: Content) -> some View {
+        let ask = model.kpageAsk
+        content.alert(
+            ask?.code == false ? "Approve the kpage sign-in" : "kpage verification code",
+            isPresented: Binding(get: { model.kpageAsk != nil }, set: { shown in if !shown, model.kpageAsk != nil { model.answerKpage(nil) } }),
+            presenting: ask
+        ) { shown in
+            if shown.code {
+                TextField("Code", text: $code)
+                    .keyboardType(.numberPad)
+                Button("Send") {
+                    let typed = code
+                    code = ""
+                    model.answerKpage(typed)
+                }
+                Button("Cancel", role: .cancel) {
+                    code = ""
+                    model.answerKpage(nil)
+                }
+            } else {
+                Button("OK", role: .cancel) { model.answerKpage(nil) }
+            }
+        } message: { shown in
+            Text((shown.code
+                  ? "kpage sent a verification code to finish signing in. Enter it here."
+                  : "Approve this sign-in on your phone. The app waits for up to 3 minutes.")
+                 + (shown.text.isEmpty ? "" : "\n\n\(shown.text)"))
+        }
+    }
+}
 
 struct NpiaSettingsForm: View {
     @Environment(AppModel.self) private var model

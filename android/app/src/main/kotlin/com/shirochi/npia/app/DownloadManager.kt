@@ -55,6 +55,7 @@ import com.shirochi.npia.sources.session.SessionSite
 import com.shirochi.npia.sources.session.SessionStatus
 import com.shirochi.npia.sources.session.SiteSessions
 import com.shirochi.npia.sources.sfc.SfcAdapter
+import com.shirochi.npia.sources.kpage.KpageSignIn
 import com.shirochi.npia.sources.tapas.TapasAppApi
 import com.shirochi.npia.sources.webtoons.WebtoonsAppApi
 import com.shirochi.npia.upload.LocalTestUploader
@@ -69,6 +70,7 @@ import com.shirochi.npia.upload.UploadResult
 import com.shirochi.npia.upload.UploaderCatalog
 import com.shirochi.npia.webengine.AndroidWebEngine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -846,6 +848,83 @@ class DownloadManager(private val app: Application) {
         SfcAdapter.signOut(secrets)
         _sessionVersion.update { it + 1 }
         message("Signed out of sfc")
+    }
+
+    // kpage login (Settings): the saved account signs the app's browser in, in a page nobody sees. A
+    // verification step comes back here as `kpageAsk`, which the root screen shows as a dialog.
+
+    /** A question the kpage sign-in has: the code the site sent (`code`), or a note to approve on the phone. */
+    class KpageAsk(val code: Boolean, val text: String, val reply: CompletableDeferred<String?> = CompletableDeferred())
+
+    private val _kpageAsk = MutableStateFlow<KpageAsk?>(null)
+    val kpageAsk: StateFlow<KpageAsk?> = _kpageAsk.asStateFlow()
+    private val _kpageWorking = MutableStateFlow(false)
+    val kpageWorking: StateFlow<Boolean> = _kpageWorking.asStateFlow()
+    private val _kpageStatus = MutableStateFlow("")
+    val kpageStatus: StateFlow<String> = _kpageStatus.asStateFlow()
+
+    fun kpageAccount(): String = secrets.get(SecretKey.KPAGE_ACCOUNT).orEmpty()
+    fun kpageHasPassword(): Boolean = secrets.get(SecretKey.KPAGE_PASSWORD) != null
+
+    /** Keeps the account (and the password, when one is typed) in the app's encrypted storage. */
+    fun saveKpageAccount(account: String, password: String) {
+        secrets.set(SecretKey.KPAGE_ACCOUNT, account.trim().ifEmpty { null })
+        if (password.isNotEmpty()) secrets.set(SecretKey.KPAGE_PASSWORD, password)
+        _sessionVersion.update { it + 1 }
+    }
+
+    fun forgetKpageAccount() {
+        secrets.set(SecretKey.KPAGE_ACCOUNT, null)
+        secrets.set(SecretKey.KPAGE_PASSWORD, null)
+        _kpageStatus.value = ""
+        _sessionVersion.update { it + 1 }
+    }
+
+    /** The person's answer to `kpageAsk` (null: cancelled, or the note was dismissed). */
+    fun answerKpage(ask: KpageAsk, code: String?) {
+        ask.reply.complete(code)
+        _kpageAsk.compareAndSet(ask, null)
+    }
+
+    fun signInToKpage() {
+        if (!_kpageWorking.compareAndSet(false, true)) return
+        scope.launch {
+            _kpageStatus.value = "Signing in…"
+            val prompter = object : KpageSignIn.Prompter {
+                override suspend fun code(prompt: String): String? {
+                    val ask = KpageAsk(true, prompt)
+                    _kpageAsk.value = ask
+                    return try {
+                        ask.reply.await()
+                    } finally {
+                        _kpageAsk.compareAndSet(ask, null)
+                    }
+                }
+
+                override suspend fun approve(prompt: String) {
+                    _kpageAsk.value = KpageAsk(false, prompt)
+                }
+            }
+            val outcome = try {
+                KpageSignIn.signIn(web, kpageAccount(), secrets.get(SecretKey.KPAGE_PASSWORD).orEmpty(), prompter)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                KpageSignIn.Outcome("", e.message ?: e.toString())
+            } finally {
+                _kpageAsk.value?.takeIf { !it.code }?.let { answerKpage(it, null) } // the phone note is done with
+                _kpageWorking.value = false
+            }
+            runCatching { web.flushCookies() }
+            val said = when {
+                !outcome.signedIn -> "Not signed in: ${outcome.reason}"
+                outcome.account.isNotEmpty() -> "Signed in to kpage as ${outcome.account}"
+                else -> "Signed in to kpage"
+            }
+            _kpageStatus.value = said
+            _sessionVersion.update { it + 1 }
+            message(said)
+        }
     }
 
     // tapas and webtoons: credential logins for sites the generic engine downloads; the cookie lives in

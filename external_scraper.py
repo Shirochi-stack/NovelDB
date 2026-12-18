@@ -17859,6 +17859,58 @@ async (ids) => {
     }
     """
 
+    # A verification step after the password: a box for a code the site sent (by text message,
+    # email or an authenticator app), or a wait for the sign-in to be approved on the phone. The
+    # code boxes are marked (data-nd-code) so they can be filled in, one box or one per digit.
+    _KPAGE_VERIFY_STEP_JS = r"""
+    () => {
+        const shown = (element) => !!element && element.getClientRects().length > 0
+            && getComputedStyle(element).visibility !== 'hidden';
+        const skip = ['hidden', 'checkbox', 'radio', 'submit', 'button', 'password', 'email'];
+        const looks = (input) => /one-time-code/i.test(input.autocomplete || '')
+            || /numeric|tel/i.test(input.inputMode || '') || ['tel', 'number'].includes(input.type)
+            || /code|otp|passcode|number|auth|cert|verif|인증|번호/i.test(
+                [input.name, input.id, input.placeholder, input.getAttribute('aria-label') || ''].join(' '));
+        const boxes = [...document.querySelectorAll('input')].filter(shown)
+            .filter((input) => !skip.includes(input.type) && input.name !== 'loginId' && looks(input));
+        document.querySelectorAll('[data-nd-code]').forEach((input) => input.removeAttribute('data-nd-code'));
+        boxes.forEach((input, index) => input.setAttribute('data-nd-code', String(index)));
+        const lines = [...document.querySelectorAll('h1, h2, h3, h4, p, strong, label, [class*="desc" i], [class*="tit" i]')]
+            .filter(shown).map((element) => (element.innerText || '').trim()).filter(Boolean);
+        const prompt = [...new Set(lines)].slice(0, 6).join('\n').slice(0, 500);
+        const text = (document.body.innerText || '');
+        const approve = !boxes.length && !document.querySelector('input[name="loginId"]')
+            && /\uCE74\uCE74\uC624\uD1A1|Ka\u006baoTalk/i.test(text) && /승인|확인|인증|approve|confirm|verif/i.test(text);
+        const error = [...document.querySelectorAll('[class*="error" i], [role="alert"]')].filter(shown)
+            .map((element) => (element.innerText || '').trim()).filter(Boolean)[0] || '';
+        return {code: boxes.length, digits: boxes.length > 1 && boxes.every((input) => input.maxLength === 1),
+                approve, prompt, error: error.slice(0, 160), path: location.pathname};
+    }
+    """
+
+    # Set by the app: verifier(kind, profile, account, prompt). For kind "code" it asks the person
+    # for the code the site sent and returns it (None when they cancel); for "approve" it tells
+    # them to approve the sign-in on their phone and returns at once. Called on the browser
+    # worker thread. Without one, a verification step ends the sign-in with its reason.
+    kpage_verifier = None
+
+    def _kpage_enter_code(self, page, step, code):
+        """Type `code` into the verification step's box(es) and send it."""
+        code = re.sub(r'\s+', '', code or '')
+        if step.get('digits'):
+            for index, digit in enumerate(code[:step.get('code') or 0]):
+                page.locator(f'[data-nd-code="{index}"]').first.fill(digit)
+        else:
+            page.locator('[data-nd-code="0"]').first.fill(code)
+        button = page.locator('button[type="submit"]:visible')
+        if not button.count():
+            button = page.locator('button:visible').filter(
+                has_text=re.compile(r'확인|인증|다음|로그인|Confirm|Verify|Next|Log ?in', re.I))
+        if button.count():
+            button.first.click()
+        else:
+            page.locator('[data-nd-code="0"]').first.press('Enter')
+
     def kpage_sign_in(self, user='', password='', wait=40.0):
         """Sign the profile in use in to kpage again.
 
@@ -17867,9 +17919,10 @@ async (ids) => {
         profile is filled in, if there is one.
 
         Returns "" once the site shows the profile as signed in, else a short reason. Only the
-        site's own sign-in pages are used, with "stay signed in" ticked. A check that needs a
-        person (a captcha, a confirmation on the phone) is never answered here: it is reported,
-        and Enter Browser is where to finish it.
+        site's own sign-in pages are used, with "stay signed in" ticked. A verification step goes
+        to `kpage_verifier`: the person types the code the site sent, or approves the sign-in on
+        their phone. A captcha is never answered here: it is reported, and Enter Browser is where
+        to finish it.
         """
         page = self._page
         if page is None:
@@ -17888,6 +17941,8 @@ async (ids) => {
 
         typed = False  # something was sent to the sign-in page (an account chosen, the form filled in)
         picked = filled = False
+        asked = 0  # verification codes asked for
+        approved_asked = False
         try:
             page.goto(f'https://page.{domain}/account/info/', wait_until='domcontentloaded',
                       timeout=_page_ms(30000))
@@ -17943,7 +17998,7 @@ async (ids) => {
                     if account.count():
                         if not (user and password):
                             return ("the site asked for the account's password, and none is saved for "
-                                    "this profile (Settings, Saved sessions)")
+                                    "this profile (Settings, kpage login)")
                         filled = True
                         account.first.fill(user)
                         page.locator('input[name="password"]').first.fill(password)
@@ -17954,6 +18009,33 @@ async (ids) => {
                     if not picked:
                         continue  # neither the account list nor the form is drawn yet
                 if time.monotonic() - submitted < 3:
+                    continue
+                step = (page.evaluate(self._KPAGE_VERIFY_STEP_JS) or {}) if typed else {}
+                verifier = self.kpage_verifier
+                if step.get('code'):
+                    if not verifier:
+                        return 'the site sent a verification code, which only you can enter'
+                    if asked >= 3:
+                        return 'the site did not accept the verification code'
+                    prompt = step.get('prompt') or ''
+                    if asked and step.get('error'):
+                        prompt = f"{step['error']}\n\n{prompt}"
+                    asked += 1
+                    code = verifier('code', ExternalScraper.browser_profile, user, prompt)
+                    if not code:
+                        return 'the verification code was not entered'
+                    self._kpage_enter_code(page, step, code)
+                    submitted = time.monotonic()
+                    deadline = max(deadline, submitted + wait)
+                    continue
+                if step.get('approve'):
+                    if not approved_asked:
+                        approved_asked = True
+                        self.log(f"[Kpage] Profile #{ExternalScraper.browser_profile}: approve the "
+                                 "sign-in on your phone...")
+                        if verifier:
+                            verifier('approve', ExternalScraper.browser_profile, user, step.get('prompt') or '')
+                        deadline = max(deadline, time.monotonic() + 180)
                     continue
                 state = page.evaluate(self._KPAGE_SIGN_IN_STATE_JS) or {}
                 if state.get('captcha'):
@@ -18024,6 +18106,52 @@ async (ids) => {
         self.log(f"[Kpage] Browser profile #{number} is signed in again.")
         self._backup_storage_state()
         return True
+
+    def kpage_sign_in_profiles(self, profiles, progress=None):
+        """Sign each of `profiles` in to kpage in its own browser, off-screen, one after another.
+
+        Each signs in the way it last did: with the account its browser remembers on the site's
+        sign-in page, else with the account saved for it (Settings, kpage login). A verification
+        step goes to `kpage_verifier`. `progress(profile, text)` hears how each one goes.
+        Returns {profile: ""} for the profiles that are signed in, else {profile: reason}.
+        """
+        from noveldb.core.external import profile_accounts, saved_logins
+
+        base = _get_app_data_dir()
+        tell = progress or (lambda number, text: None)
+        results = {}
+        self._stop_requested = False
+        try:
+            for number in profiles:
+                if self._stop_requested:
+                    break
+                try:
+                    saved = saved_logins.get('kpage', number, base)
+                except Exception:
+                    saved = None
+                user, password = saved or ('', '')
+                tell(number, 'Signing in...')
+                try:
+                    if not self.kpage_switch_profile(number):
+                        raise RuntimeError('its browser did not open')
+                    reason = self.kpage_sign_in(user, password)
+                except Exception as e:
+                    reason = str(e).splitlines()[0][:160] or type(e).__name__
+                if not reason:
+                    account = self.kpage_account(fresh=True) or user
+                    profile_accounts.set_signed_out(number, False, base)
+                    self._backup_storage_state()
+                    tell(number, f'Signed in as {account}.' if account else 'Signed in.')
+                else:
+                    tell(number, f'Not signed in: {reason}.')
+                results[number] = reason
+                self.log(f"[Kpage] Profile #{number}: " + (reason or 'signed in') + '.')
+        finally:
+            try:
+                self.cleanup()  # every browser closes and keeps its sign-in
+            except Exception:
+                pass
+        return results
 
     @staticmethod
     def kpage_profiles_signed_out():

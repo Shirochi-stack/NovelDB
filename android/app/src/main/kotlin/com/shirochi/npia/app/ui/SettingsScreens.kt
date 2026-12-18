@@ -101,6 +101,7 @@ fun SettingsScreen(model: AppViewModel) {
         NavRow("Source options", "kpage, ntk, nweb, kobo") { model.push(Route.SourceOptions) }
         NavRow("Site engines", "Engine order, fallbacks and updates") { model.push(Route.Engines) }
         NavRow("npia login", "Account, notices, tag search") { model.push(Route.Npia) }
+        NavRow("kpage login", "Account; signs the browser in without showing it") { model.push(Route.Kpage) }
         NavRow("Enter App", "Sign in to sfc, qdn and rbooks") { model.push(Route.EnterApp) }
         NavRow("Signed-in sites", "Logins saved by the Browser tab") { model.push(Route.Sites) }
         SectionHeader("Output")
@@ -468,6 +469,89 @@ fun AppUpdatesScreen(model: AppViewModel) {
 }
 
 // npia
+
+/** kpage login: the saved account, and Log in, which signs the app's browser in without showing it. */
+@Composable
+fun KpageLoginScreen(model: AppViewModel) {
+    val manager = model.manager
+    val version by manager.sessionVersion.collectAsStateWithLifecycle()
+    val working by manager.kpageWorking.collectAsStateWithLifecycle()
+    val status by manager.kpageStatus.collectAsStateWithLifecycle()
+    var account by remember(version) { mutableStateOf(manager.kpageAccount()) }
+    var password by remember { mutableStateOf("") }
+    val hasPassword = remember(version) { manager.kpageHasPassword() }
+
+    SettingsColumn {
+        Footnote(
+            "Save your kpage account, then Log in signs the app's browser in by itself, without showing the " +
+                "sign-in page. Downloads use that sign-in. When kpage sends a verification code, a box asks for " +
+                "it; when it asks you to approve the sign-in on your phone, a message says so and the app waits. " +
+                "The password is kept in the app's encrypted storage."
+        )
+        SectionHeader("Account")
+        OutlinedTextField(
+            value = account, onValueChange = { account = it }, label = { Text("Account (email or phone number)") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        OutlinedTextField(
+            value = password, onValueChange = { password = it }, label = { Text(if (hasPassword) "Password (saved)" else "Password") },
+            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        Footnote(status.ifEmpty { if (hasPassword) "Account saved." else "No account saved yet." })
+        Row(Modifier.padding(start = 8.dp)) {
+            TextButton(enabled = !working && account.isNotBlank() && (hasPassword || password.isNotEmpty()), onClick = {
+                manager.saveKpageAccount(account, password)
+                password = ""
+                manager.signInToKpage()
+            }) { Text(if (working) "Signing in…" else "Save and log in") }
+            if (hasPassword || account.isNotBlank()) {
+                TextButton(enabled = !working, onClick = { manager.forgetKpageAccount(); password = "" }) {
+                    Text("Forget", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}
+
+/** The kpage sign-in's questions, wherever the app is: the code kpage sent, or a note to approve it on the phone. */
+@Composable
+fun KpageSignInDialog(model: AppViewModel) {
+    val manager = model.manager
+    val ask by manager.kpageAsk.collectAsStateWithLifecycle()
+    val shown = ask ?: return
+    var code by remember(shown) { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { manager.answerKpage(shown, null) },
+        title = { Text(if (shown.code) "kpage verification code" else "Approve the kpage sign-in") },
+        text = {
+            Column {
+                Text(
+                    if (shown.code) "kpage sent a verification code to finish signing in. Enter it here."
+                    else "Approve this sign-in on your phone. The app waits for up to 3 minutes."
+                )
+                if (shown.text.isNotBlank()) Text(shown.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                if (shown.code) {
+                    OutlinedTextField(
+                        value = code, onValueChange = { code = it }, label = { Text("Code") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !shown.code || code.isNotBlank(), onClick = { manager.answerKpage(shown, if (shown.code) code else null) }) {
+                Text(if (shown.code) "Send" else "OK")
+            }
+        },
+        dismissButton = if (shown.code) {
+            { TextButton(onClick = { manager.answerKpage(shown, null) }) { Text("Cancel") } }
+        } else null,
+    )
+}
 
 @Composable
 fun NpiaSettingsScreen(model: AppViewModel) {

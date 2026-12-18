@@ -14,6 +14,9 @@ public struct SecretKey: RawRepresentable, Hashable, Sendable {
     public static let npiaEmail = SecretKey(rawValue: "npia.email")
     public static let npiaPassword = SecretKey(rawValue: "npia.password")
     public static let npiaLoginKey = SecretKey(rawValue: "npia.loginkey")
+    /// The kpage login of Settings: the account the app's browser signs in with.
+    public static let kpageAccount = SecretKey(rawValue: "kpage.account")
+    public static let kpagePassword = SecretKey(rawValue: "kpage.password")
     public static let googleDriveRefreshToken = SecretKey(rawValue: "upload.gdrive.refresh")
 
     public static func source(_ id: SourceID, _ name: String) -> SecretKey {

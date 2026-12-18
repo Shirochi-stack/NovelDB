@@ -1250,11 +1250,11 @@ def saved_sign_in_section(f: Form, context: AppContext) -> None:
     """Automatic sign-in: the account a browser profile signs in to kpage with again by itself."""
     from noveldb.core.external import profile_accounts, saved_logins
 
-    f.add_section("Automatic sign-in (kpage)")
+    f.add_section("Accounts")
     f.add_hint(
         "Save a profile's account here and a download that finds the profile signed out signs in again "
         "by itself. The password is kept encrypted by this computer's own account protection, never as "
-        "text. A captcha or a confirmation on your phone still needs you, in Enter Browser."
+        "text. A captcha still needs you, in Enter Browser."
     )
     profile = ComboBox()
     account = QLineEdit()
@@ -1327,6 +1327,108 @@ def saved_sign_in_section(f: Form, context: AppContext) -> None:
     f._refreshers.append(show)
 
 
+class KpageSignIns(QObject):
+    """How each profile's kpage sign-in goes; told from the browser worker thread."""
+
+    progressed = Signal(int, str)
+    finished = Signal(object)
+
+
+def kpage_form(context: AppContext) -> Form:
+    """kpage login: the account each browser profile signs in with, and one button that signs
+    every profile in, off-screen, asking for a verification code when the site sends one."""
+    from noveldb.core.external import profile_accounts, saved_logins
+
+    f = Form(context, "kpage login")
+    f.add_hint(
+        "Each browser profile keeps its own kpage sign-in. Save the account a profile uses, then Log in "
+        "signs every profile in by itself, one after another, without opening a window. A profile signs "
+        "in the way it last did: with the account its browser remembers on kpage, else with the account "
+        "saved here. When kpage sends a verification code, a box asks for it, naming the profile; when it "
+        "asks you to approve the sign-in on your phone, a message says so and the app waits."
+    )
+    saved_sign_in_section(f, context)
+
+    f.add_section("Log in")
+    table = QTreeWidget()
+    table.setHeaderLabels(["Profile", "Account", "Status"])
+    table.setRootIsDecorated(False)
+    table.setMinimumHeight(160)
+    log_in = QPushButton("🔑 Log in")
+    log_in.setProperty("primary", True)
+    log_in.setToolTip("Sign every profile with an account in to kpage, off-screen")
+    summary = hint("")
+    f.kpage_log_in = (table, log_in, summary)  # reachable for tests
+    f.add(table)
+    f.add(flow(log_in, spacing=8))
+    f.add(summary)
+    signals = KpageSignIns(f)
+    status: dict = {}
+
+    def profiles() -> dict:
+        """{profile: account} of the profiles that have one to sign in with: saved here, or last seen."""
+        count = max(1, context.settings.sources.browser_profiles)
+        seen, saved = profile_accounts.load(), saved_logins.accounts("kpage")
+        return {n: saved.get(n) or seen.get(n, "") for n in range(1, count + 1) if n in saved or seen.get(n)}
+
+    def show(*_args) -> None:
+        table.clear()
+        found = profiles()
+        for number, account in found.items():
+            table.addTopLevelItem(QTreeWidgetItem([f"#{number}", account, status.get(number, "")]))
+        for column in range(3):
+            table.resizeColumnToContents(column)
+        log_in.setEnabled(bool(found) and context.browser is not None)
+        if not found:
+            summary.setText("No profile has an account yet: save one above, or sign in once with Enter Browser.")
+        elif not summary.text() or summary.text().startswith("No profile"):
+            summary.setText(f"{len(found)} profile(s) to sign in.")
+
+    def progressed(number: int, text: str) -> None:
+        status[number] = text
+        show()
+
+    def finished(results) -> None:
+        log_in.setEnabled(True)
+        if isinstance(results, dict):
+            done = sum(1 for reason in results.values() if not reason)
+            summary.setText(f"{done} of {len(results)} profile(s) signed in.")
+        else:
+            summary.setText(f"Log in stopped: {results}")
+        show()
+
+    def start() -> None:
+        numbers = list(profiles())
+        if not numbers or context.browser is None:
+            return
+        log_in.setEnabled(False)
+        status.clear()
+        for number in numbers:
+            status[number] = "Waiting..."
+        summary.setText("Signing in, one profile after another...")
+        show()
+
+        def run(scraper):
+            return scraper.kpage_sign_in_profiles(numbers, progress=signals.progressed.emit)
+
+        def done(future):
+            try:
+                signals.finished.emit(future.result())
+            except Exception as exc:
+                signals.finished.emit(str(exc) or type(exc).__name__)
+
+        context.browser.submit(run, log=lambda text: context.hub.log("", text)).add_done_callback(done)
+
+    for changed in f.sign_in[3:5]:  # an account saved or forgotten above changes the list
+        changed.clicked.connect(lambda: QTimer.singleShot(0, show))
+    signals.progressed.connect(progressed, Qt.QueuedConnection)
+    signals.finished.connect(finished, Qt.QueuedConnection)
+    log_in.clicked.connect(start)
+    f._refreshers.append(show)
+    f.finish()
+    return f
+
+
 def sessions_form(context: AppContext) -> Form:
     """Saved logins, like the mobile Enter App tab: the sfc app session, the shared login browser,
     and a pointer to the npia account."""
@@ -1371,8 +1473,7 @@ def sessions_form(context: AppContext) -> Form:
         "then close it — the logins are saved to the browser profile and reused for downloads."
     )
     f.add(flow(button("Enter Browser", "enter_browser"), spacing=8))
-
-    saved_sign_in_section(f, context)
+    f.add_hint("kpage accounts, and signing every browser profile in at once, are on the \"kpage login\" page.")
 
     f.add_section("Sites with saved browser logins")
     f.add_hint("Every site the login browsers keep cookies for, so you can check a login is saved. "
@@ -1444,6 +1545,7 @@ def sessions_form(context: AppContext) -> Form:
 CATEGORIES = (
     ("General", general_form),
     ("npia login", npia_form),
+    ("kpage login", kpage_form),
     ("Saved sessions", sessions_form),
     ("Per-source overrides", OverridesForm),
     ("Source options", sources_form),
