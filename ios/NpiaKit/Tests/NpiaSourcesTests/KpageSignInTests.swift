@@ -11,6 +11,7 @@ private final class SignInFakePage: WebPageDriving, @unchecked Sendable {
     private var states: [String]
     private(set) var sent: [String] = []
     private(set) var closed = false
+    private(set) var pictureReads = 0
 
     init(_ states: [String]) { self.states = states }
 
@@ -29,6 +30,7 @@ private final class SignInFakePage: WebPageDriving, @unchecked Sendable {
     func addInitScript(_ source: String) async {}
     func currentURL() async -> URL? { nil }
     func html() async throws -> String { "" }
+    func pictureSnapshot() async -> Data? { pictureReads += 1; return Data("{}".utf8) }
     func close() async { closed = true }
 }
 
@@ -135,5 +137,14 @@ final class KpageSignInTests: XCTestCase {
         let outcome = await signIn(page, SignInPerson())
         XCTAssertTrue(outcome.signedIn)
         XCTAssertTrue(page.sent.first?.contains("links[1]") ?? false)
+    }
+
+    func testAPictureCheckIsAttemptedInTheHiddenPage() async {
+        let picture = #"{"host":"\#(KpageSignIn.accountsHost)","path":"/login/verify","captcha":true}"#
+        let page = SignInFakePage([form] + Array(repeating: waiting, count: 6) + [picture, signedIn])
+        let outcome = await signIn(page, SignInPerson())
+        XCTAssertTrue(outcome.signedIn)
+        XCTAssertEqual(page.pictureReads, 1)
+        XCTAssertTrue(page.sent.contains { $0.contains("__npiaSolvePicture") })
     }
 }

@@ -124,6 +124,11 @@ def main() -> int:
         outputs[target / "generic" / "generic-lib.js"] = files["generic-lib.js"]
         for name in ("lnreader-lib.js", "manifest.json", "LICENSE.md"):
             outputs[target / "lnreader" / name] = (ROOT / "lnreader" / name).read_bytes().replace(b"\r\n", b"\n")
+    picture = (ROOT / "scripts" / "kpage" / "picture.js").read_bytes().replace(b"\r\n", b"\n")
+    outputs[ROOT / "android" / "sources" / "src" / "main" / "resources" / "com" / "shirochi" /
+            "npia" / "sources" / "kpage" / "picture.js"] = picture
+    outputs[ROOT / "ios" / "NpiaKit" / "Sources" / "NpiaSources" / "Kpage" / "Resources" /
+            "picture.js"] = picture
     for path, data in outputs.items():
         if path.exists() and path.read_bytes() == data:
             continue

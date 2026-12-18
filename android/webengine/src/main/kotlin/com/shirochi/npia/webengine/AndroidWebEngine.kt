@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -29,6 +30,9 @@ import com.shirochi.npia.core.WebLoadTimeoutException
 import com.shirochi.npia.core.WebEngineProviding
 import com.shirochi.npia.core.WebLoadState
 import com.shirochi.npia.core.WebPageDriving
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -43,7 +47,12 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
@@ -113,6 +122,43 @@ internal class AndroidWebPage(
     private val pageLoadSeconds: () -> Long = { DEFAULT_TIMEOUT_SECONDS.toLong() },
 ) : WebPageDriving {
     override val minimumWaitSeconds: Double get() = pageLoadSeconds().toDouble()
+
+    override suspend fun pictureSnapshot(): String? {
+        val bitmap = withContext(Dispatchers.Main) {
+            val width = webView.width.coerceAtLeast(1)
+            val height = webView.height.coerceAtLeast(1)
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                webView.draw(Canvas(it))
+            }
+        }
+        val recognizer = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+        return try {
+            val recognized = suspendCancellableCoroutine<com.google.mlkit.vision.text.Text?> { continuation ->
+                recognizer.process(InputImage.fromBitmap(bitmap, 0))
+                    .addOnSuccessListener { if (continuation.isActive) continuation.resume(it) }
+                    .addOnFailureListener { if (continuation.isActive) continuation.resume(null) }
+            } ?: return null
+            val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            buildJsonObject {
+                put("width", bitmap.width)
+                put("height", bitmap.height)
+                put("png", Base64.getEncoder().encodeToString(bytes))
+                put("words", buildJsonArray {
+                    for (line in recognized.textBlocks.flatMap { it.lines }) {
+                        val box = line.boundingBox ?: continue
+                        add(buildJsonObject {
+                            put("text", line.text)
+                            put("left", box.left); put("top", box.top)
+                            put("right", box.right); put("bottom", box.bottom)
+                        })
+                    }
+                })
+            }.toString()
+        } finally {
+            recognizer.close()
+            bitmap.recycle()
+        }
+    }
     private var pending: CompletableDeferred<Unit>? = null
     private var navigationToken = 0
 

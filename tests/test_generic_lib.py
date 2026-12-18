@@ -12,9 +12,9 @@ COPIES = [
 
 
 def test_the_apps_ship_the_same_script():
-    source = SOURCE.read_bytes()
+    source = SOURCE.read_text(encoding="utf-8")
     for copy in COPIES:
-        assert copy.read_bytes() == source, f"{copy} differs from {SOURCE}; copy it again"
+        assert copy.read_text(encoding="utf-8") == source, f"{copy} differs from {SOURCE}; copy it again"
 
 
 def test_the_script_has_the_entry_points_the_apps_call():

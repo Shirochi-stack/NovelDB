@@ -16,8 +16,13 @@ public protocol KpageSignInPrompter: Sendable {
 /// The site's own sign-in page is used, with "stay signed in" ticked so the sign-in lasts a month. An
 /// account the browser remembers on the sign-in page is chosen with nothing typed. A verification step
 /// goes to the prompter: the person types the code the site sent, or approves the sign-in on
-/// their phone. A captcha is reported, never answered.
+/// their phone. A picture check is read in the hidden page; unclear images open for manual completion.
 public enum KpageSignIn {
+    private static var pictureScript: String {
+        guard let url = Bundle.module.url(forResource: "picture", withExtension: "js", subdirectory: "Resources")
+            ?? Bundle.module.url(forResource: "picture", withExtension: "js") else { return "" }
+        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    }
     public static let accountsHost = "accounts.\u{6b}\u{61}\u{6b}\u{61}\u{6f}.com"
     public static var signInURL: URL {
         let next = (KpageHosts.site + "/").addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
@@ -186,17 +191,19 @@ public enum KpageSignIn {
         } catch {
             return Outcome(account: "", reason: "the browser did not open (\(error.localizedDescription))")
         }
-        let outcome = await run(page, user: user.trimmingCharacters(in: .whitespaces), password: password,
+        let outcome = await run(web, page, profile: profile, user: user.trimmingCharacters(in: .whitespaces), password: password,
                                 prompter: prompter, wait: wait, now: now, pause: pause)
         await page.close()
         return outcome
     }
 
     private static func run(
-        _ page: any WebPageDriving, user: String, password: String, prompter: any KpageSignInPrompter,
+        _ web: any WebEngineProviding, _ page: any WebPageDriving, profile: String,
+        user: String, password: String, prompter: any KpageSignInPrompter,
         wait: TimeInterval, now: @Sendable () -> TimeInterval, pause: @Sendable (TimeInterval) async -> Void
     ) async -> Outcome {
         do {
+            if !pictureScript.isEmpty { await page.addInitScript(pictureScript) }
             try await page.load(signInURL, until: .domContentLoaded, timeout: 0)
         } catch {
             return Outcome(account: "", reason: "the sign-in page did not open (\(String(error.localizedDescription.prefix(120))))")
@@ -205,6 +212,10 @@ public enum KpageSignIn {
         var typed = false, picked = false, filled = false, approveSaid = false
         var submitted: TimeInterval = 0
         var asked = 0
+        var pictureAttempts = 0
+        var pictureAt: TimeInterval = 0
+        var pictureSubmittedAt: TimeInterval = 0
+        var manualShown = false
         // A note the form shows before anything is sent (the tip for the site's own mail addresses)
         // is not a refusal.
         var before = ""
@@ -275,7 +286,33 @@ public enum KpageSignIn {
                 continue
             }
             if state.captcha {
-                return Outcome(account: "", reason: "the site asked a picture puzzle that only you can answer: sign in in the Browser tab")
+                if manualShown { return Outcome(account: "", reason: "the picture check was not completed") }
+                if pictureSubmittedAt != 0 && now() - pictureSubmittedAt < 10 { continue }
+                pictureSubmittedAt = 0
+                if pictureAttempts < 3 && now() - pictureAt >= 1 {
+                    pictureAttempts += 1
+                    pictureAt = now()
+                    var solved = false
+                    if let snap = await page.pictureSnapshot(), !pictureScript.isEmpty,
+                       let raw = String(data: snap, encoding: .utf8),
+                       let result = try? await page.evaluateJSON("return await window.__npiaSolvePicture(\(literal(raw)));") {
+                        solved = result == Data("true".utf8)
+                    }
+                    if solved {
+                        submitted = now()
+                        pictureSubmittedAt = submitted
+                        deadline = max(deadline, submitted + wait)
+                    }
+                    continue
+                }
+                if pictureAttempts >= 3 && now() - pictureAt >= 1 {
+                    try? await web.presentLogin(url: signInURL, profile: profile, userAgentSuffix: nil)
+                    manualShown = true
+                    try? await page.load(URL(string: KpageHosts.site + "/")!, until: .domContentLoaded, timeout: 0)
+                    pictureAttempts = 0
+                    deadline = max(deadline, now() + wait)
+                }
+                continue
             }
             if !state.error.isEmpty && state.form && state.error != before {
                 return Outcome(account: "", reason: "the site stopped the sign-in: \(state.error)")

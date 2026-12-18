@@ -62,6 +62,9 @@ interface WebPageDriving {
 
     suspend fun html(): String
 
+    /** A private bitmap and recognized text for a picture check in this page, if available. */
+    suspend fun pictureSnapshot(): String? = null
+
     /**
      * Defines `window.__npia_gm_xmlhttp_request(details)` in the page's top frame, now and on every
      * later navigation: an async function that sends the `details` object (as JSON) to `handler` in

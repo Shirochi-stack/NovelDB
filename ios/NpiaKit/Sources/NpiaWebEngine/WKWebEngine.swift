@@ -1,6 +1,14 @@
 import Foundation
 import NpiaCore
+import Vision
 import WebKit
+#if os(iOS)
+import UIKit
+private typealias PictureImage = UIImage
+#else
+import AppKit
+private typealias PictureImage = NSImage
+#endif
 
 /// Offscreen WKWebView pages, the replacement for the desktop Playwright/CDP driver.
 ///
@@ -232,6 +240,38 @@ final class WKWebPage: NSObject, WebPageDriving, WKNavigationDelegate {
         } catch {
             throw WebEngineError.scriptFailed(Self.describe(error))
         }
+    }
+
+    func pictureSnapshot() async -> Data? {
+        let image: PictureImage? = await withCheckedContinuation { continuation in
+            webView.takeSnapshot(with: nil) { image, _ in continuation.resume(returning: image) }
+        }
+        guard let image else { return nil }
+        #if os(iOS)
+        guard let cgImage = image.cgImage, let png = image.pngData() else { return nil }
+        #else
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let png = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else { return nil }
+        #endif
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US", "ko-KR"]
+        request.usesLanguageCorrection = true
+        do {
+            try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
+        } catch {
+            return nil
+        }
+        let width = CGFloat(cgImage.width), height = CGFloat(cgImage.height)
+        let words: [[String: Any]] = (request.results ?? []).compactMap { item in
+            guard let text = item.topCandidates(1).first?.string else { return nil }
+            let box = item.boundingBox
+            return ["text": text, "left": box.minX * width, "top": (1 - box.maxY) * height,
+                    "right": box.maxX * width, "bottom": (1 - box.minY) * height]
+        }
+        return try? JSONSerialization.data(withJSONObject: [
+            "width": cgImage.width, "height": cgImage.height, "png": png.base64EncodedString(), "words": words
+        ])
     }
 
     func addInitScript(_ source: String) async {

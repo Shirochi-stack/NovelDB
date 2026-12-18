@@ -22,11 +22,15 @@ import java.net.URLEncoder
  * The site's own sign-in page is used, with "stay signed in" ticked so the sign-in lasts a month. An
  * account the browser remembers on the sign-in page is chosen with nothing typed. A verification step
  * goes to [Prompter]: the person types the code the site sent, or approves the sign-in on their phone.
- * A captcha is reported, never answered.
+ * A picture check is read in the hidden page. If the image is unclear, the site opens for manual completion.
  */
 object KpageSignIn {
     const val ACCOUNTS_HOST = "accounts.\u006b\u0061\u006b\u0061\u006f.com"
     val SIGN_IN_URL = "https://$ACCOUNTS_HOST/login/?continue=" + URLEncoder.encode("${KpageHosts.SITE}/", "UTF-8")
+    private val pictureScript: String by lazy {
+        KpageSignIn::class.java.getResourceAsStream("/com/shirochi/npia/sources/kpage/picture.js")
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+    }
 
     /** What a sign-in asks of the person. Both are called from the sign-in's coroutine. */
     interface Prompter {
@@ -181,17 +185,18 @@ object KpageSignIn {
     ): Outcome {
         val page = web.newPage("kpage")
         try {
-            return run(page, user.trim(), password, prompter, waitMillis, now, pause)
+            return run(web, page, user.trim(), password, prompter, waitMillis, now, pause)
         } finally {
             runCatching { page.close() }
         }
     }
 
     private suspend fun run(
-        page: WebPageDriving, user: String, password: String, prompter: Prompter,
+        web: WebEngineProviding, page: WebPageDriving, user: String, password: String, prompter: Prompter,
         waitMillis: Long, now: () -> Long, pause: suspend (Long) -> Unit,
     ): Outcome {
         try {
+            if (pictureScript.isNotEmpty()) page.addInitScript(pictureScript)
             page.load(SIGN_IN_URL, WebLoadState.DOM_CONTENT_LOADED)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -207,6 +212,10 @@ object KpageSignIn {
         var submitted = 0L
         var asked = 0
         var approveSaid = false
+        var pictureAttempts = 0
+        var pictureAt = 0L
+        var pictureSubmittedAt = 0L
+        var manualShown = false
         var last: State? = null
         while (now() < deadline) {
             pause(500)
@@ -271,7 +280,34 @@ object KpageSignIn {
                 }
                 continue
             }
-            if (state.captcha) return Outcome("", "the site asked a picture puzzle that only you can answer: sign in in the Browser tab")
+            if (state.captcha) {
+                if (manualShown) return Outcome("", "the picture check was not completed")
+                if (pictureSubmittedAt != 0L && now() - pictureSubmittedAt < 10_000) continue
+                pictureSubmittedAt = 0L
+                if (pictureAttempts < 3 && now() - pictureAt >= 1000) {
+                    pictureAttempts++
+                    pictureAt = now()
+                    val snapshot = page.pictureSnapshot()
+                    val solved = snapshot != null && pictureScript.isNotEmpty() && runCatching {
+                        page.evaluateJson("return await window.__npiaSolvePicture(${literal(snapshot)});") == "true"
+                    }.getOrDefault(false)
+                    if (solved) {
+                        submitted = now()
+                        pictureSubmittedAt = submitted
+                        deadline = maxOf(deadline, submitted + waitMillis)
+                    }
+                    continue
+                }
+                if (pictureAttempts >= 3 && now() - pictureAt >= 1000) {
+                    // The image could not be matched confidently. Keep the same cookie store for manual completion.
+                    web.presentLogin(SIGN_IN_URL, "kpage")
+                    manualShown = true
+                    page.load("${KpageHosts.SITE}/", WebLoadState.DOM_CONTENT_LOADED)
+                    pictureAttempts = 0
+                    deadline = maxOf(deadline, now() + waitMillis)
+                }
+                continue
+            }
             if (state.error.isNotEmpty() && state.form && state.error != before) return Outcome("", "the site stopped the sign-in: ${state.error}")
         }
         val where = last?.let { if (it.host == ACCOUNTS_HOST) it.path else it.host }.orEmpty()

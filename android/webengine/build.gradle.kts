@@ -28,6 +28,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.webkit)
     implementation(libs.coroutines.android)
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
 }

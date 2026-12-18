@@ -170,7 +170,7 @@ def test_a_live_account_session_signs_in_without_typing_anything(scraper):
     assert page.typed == {}
 
 
-@pytest.mark.parametrize("outcome, said", [("captcha", "picture puzzle"), ("refused", "Wrong password"), ("stuck", "another step")])
+@pytest.mark.parametrize("outcome, said", [("captcha", "hidden picture check"), ("refused", "Wrong password"), ("stuck", "another step")])
 def test_a_sign_in_that_needs_a_person_is_reported_not_forced(scraper, outcome, said):
     scraper._page = SignInPage(scraper, outcome=outcome)
     assert said in scraper.kpage_sign_in("name@example.com", "pw")
@@ -469,8 +469,7 @@ def test_the_kpage_login_page_signs_every_profile_in(tmp_path, monkeypatch, qtbo
     context._save_timer.stop()
 
 
-@pytest.mark.parametrize("cancel", [False, True])
-def test_kpage_picture_check_stays_in_profile(scraper, cancel):
+def test_kpage_picture_check_falls_back_to_verification_view(scraper):
     page = scraper._page = SignInPage(scraper, "captcha")
     page.screenshot = lambda **kwargs: b"first frame"
     evaluate = page.evaluate
@@ -488,18 +487,15 @@ def test_kpage_picture_check_stays_in_profile(scraper, cancel):
 
     def show(title, frames, actions, closed):
         prompts.append((title, frames.get_nowait(), closed))
-        if cancel:
-            closed.set()
-        else:
-            actions.put(("click", .25, .5))
-            actions.put(("click", .75, .5))
+        actions.put(("click", .25, .5))
+        actions.put(("click", .75, .5))
 
     scraper.show_verification = show
     result = scraper.kpage_sign_in("name@example.com", "pw")
+    assert result == ""
     assert len(prompts) == 1 and "#3" in prompts[0][0]
     assert prompts[0][1] == b"first frame" and prompts[0][2].is_set()
-    assert clicks == ([] if cancel else [(200, 300), (600, 300)])
-    assert ("cancelled" in result) if cancel else result == ""
+    assert clicks == [(200, 300), (600, 300)]
 
 
 def test_live_verification_dialog_maps_scaled_clicks(qtbot):

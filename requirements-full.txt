@@ -1,5 +1,6 @@
 # Full: adds Playwright, which drives Chromium for browser-based sources.
 -r requirements-webengine.txt
 playwright==1.60.0
+rapidocr_onnxruntime==1.4.4  # kpage map picture labels in the hidden sign-in browser
 greenlet>=3.0
 pyee>=13.0

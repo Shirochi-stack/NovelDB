@@ -138,7 +138,10 @@ class QtPrompts(QObject, Prompts):
         dialog = QDialog(parent)
         dialog.setWindowTitle(title)
         layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel("Complete the check below. The app continues automatically."))
+        message = ("Automatic picture matching could not solve this check. Complete it below; "
+                   "the app continues automatically." if title.startswith("kpage verification")
+                   else "Complete the check below. The app continues automatically.")
+        layout.addWidget(QLabel(message))
         view = VerificationView(actions)
         layout.addWidget(view, alignment=Qt.AlignCenter)
         cancel = QPushButton("Cancel")

@@ -16,6 +16,7 @@ private class SignInPage(vararg states: String) : WebPageDriving {
     private val states = states.toMutableList()
     val sent = mutableListOf<String>()
     var closed = false
+    var pictureReads = 0
 
     override suspend fun load(url: String, until: WebLoadState, timeoutSeconds: Long) {}
 
@@ -30,6 +31,7 @@ private class SignInPage(vararg states: String) : WebPageDriving {
     override suspend fun addInitScript(source: String) {}
     override suspend fun currentUrl(): String? = null
     override suspend fun html(): String = ""
+    override suspend fun pictureSnapshot(): String? { pictureReads++; return "{}" }
     override suspend fun close() { closed = true }
 }
 
@@ -121,5 +123,14 @@ class KpageSignInTests {
         val page = SignInPage(simple, waiting, signedIn)
         assertTrue(signIn(page, Person()).signedIn)
         assertTrue(page.sent.single().contains("links[1]"))
+    }
+
+    @Test
+    fun aPictureCheckIsAttemptedInTheHiddenPage() = runTest {
+        val picture = """{"host":"${KpageSignIn.ACCOUNTS_HOST}","path":"/login/verify","captcha":true}"""
+        val page = SignInPage(form, waiting, waiting, waiting, waiting, waiting, waiting, picture, signedIn)
+        assertTrue(signIn(page, Person()).signedIn)
+        assertEquals(1, page.pictureReads)
+        assertTrue(page.sent.any { it.contains("__npiaSolvePicture") })
     }
 }

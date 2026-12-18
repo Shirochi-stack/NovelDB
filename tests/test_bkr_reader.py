@@ -177,6 +177,32 @@ def test_bkr_bot_check_stops_the_download_instead_of_retrying(monkeypatch):
         browser.close()
 
 
+def test_bkr_verification_limit_waits_before_retry(monkeypatch):
+    reader = ExternalScraper()
+    clock = [100.0]
+    waits = []
+    loads = []
+
+    def wait(seconds=0):
+        deadline = max(clock[0] + seconds, getattr(reader, '_bkr_retry_at', 0))
+        waits.append(deadline - clock[0])
+        clock[0] = deadline
+        return True
+
+    def load(url, name, page):
+        loads.append(clock[0])
+        reader._bkr_rate_limited = True
+        return None
+
+    monkeypatch.setattr('external_scraper.time.monotonic', lambda: clock[0])
+    monkeypatch.setattr(reader, '_bkr_wait', wait)
+    monkeypatch.setattr(reader, '_bkr_load_chapter', load)
+    assert reader._bkr_parse_chapter(URL + '/1-ep-1', '1', object()) is None
+    assert loads == [100.0, 160.0]
+    assert waits == [0.0, 60.0]
+    assert reader.abort_reason == reader._BKR_LIMIT_MESSAGE
+
+
 @pytest.mark.parametrize("platform", ["android", "ios"])
 def test_bkr_mobile_recovers_stalled_list_and_reader(platform):
     from pathlib import Path
@@ -184,7 +210,7 @@ def test_bkr_mobile_recovers_stalled_list_and_reader(platform):
     root = Path(__file__).resolve().parents[1]
     paths = list((root / platform / ("sources/src" if platform == "android" else "NpiaKit/Sources/NpiaSources")).rglob("generic-lib.js"))
     assert len(paths) == 1
-    assert paths[0].read_bytes() == (root / "scripts/generic/generic-lib.js").read_bytes()
+    assert paths[0].read_text(encoding="utf-8") == (root / "scripts/generic/generic-lib.js").read_text(encoding="utf-8")
     with api.sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page()
@@ -213,6 +239,80 @@ def test_bkr_mobile_recovers_stalled_list_and_reader(platform):
         data = json.loads(page.evaluate("c => window.__GEN_parseChapter(c)", book["chapters"][0]))
         assert PROSE.strip() in data["contentText"]
         assert page.evaluate("delays.includes(7000) && delays.includes(3000)")
+        browser.close()
+
+
+def test_bkr_mobile_picture_position_matches_dark_hole():
+    from pathlib import Path
+    api = pytest.importorskip("playwright.sync_api")
+    source = (Path(__file__).resolve().parents[1] / "scripts/generic/generic-lib.js").read_text(encoding="utf-8")
+    solver = "function bkrPuzzleDisplacement(image) {" + source.split(
+        "function bkrPuzzleDisplacement(image) {", 1)[1].split("\nasync function waitForBkrReader", 1)[0]
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        result = page.evaluate("""() => {
+            SOLVER
+            const canvas = document.createElement('canvas');
+            canvas.width = 480; canvas.height = 240;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#854c70'; ctx.fillRect(0, 0, 480, 240);
+            ctx.fillStyle = '#b9773b'; ctx.fillRect(70, 130, 48, 48);
+            ctx.fillStyle = '#121b1d'; ctx.fillRect(280, 130, 48, 48);
+            ctx.strokeStyle = '#fafafa'; ctx.lineWidth = 3;
+            ctx.strokeRect(70, 130, 48, 48);
+            ctx.strokeRect(280, 130, 48, 48);
+            return bkrPuzzleDisplacement(ctx.getImageData(0, 0, 480, 240));
+        }""".replace("SOLVER", solver))
+        assert result == 210
+        browser.close()
+
+
+def test_bkr_mobile_submits_matched_position_in_hidden_page():
+    from pathlib import Path
+    api = pytest.importorskip("playwright.sync_api")
+    source = (Path(__file__).resolve().parents[1] / "scripts/generic/generic-lib.js").read_text(encoding="utf-8")
+    solver = "function bkrPuzzleDisplacement(image) {" + source.split(
+        "function bkrPuzzleDisplacement(image) {", 1)[1].split("\nasync function waitForBkrReader", 1)[0]
+    reader = "async function waitForBkrReader(url, scrambled, displacement) {" + source.split(
+        "async function waitForBkrReader(url, scrambled, displacement) {", 1)[1].split(
+        "\nasync function bkrCooldown", 1)[0]
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route("**/*", lambda route: route.fulfill(body="<main></main>", content_type="text/html"))
+        page.goto(URL + "/1-ep-1")
+        result = page.evaluate("""async prose => {
+            SOLVER
+            READER
+            const canvas = document.createElement('canvas');
+            canvas.width = 480; canvas.height = 240;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#854c70'; ctx.fillRect(0, 0, 480, 240);
+            ctx.fillStyle = '#b9773b'; ctx.fillRect(70, 130, 48, 48);
+            ctx.fillStyle = '#121b1d'; ctx.fillRect(280, 130, 48, 48);
+            ctx.strokeStyle = '#fafafa'; ctx.lineWidth = 3;
+            ctx.strokeRect(70, 130, 48, 48);
+            ctx.strokeRect(280, 130, 48, 48);
+            const image = document.createElement('img');
+            image.src = canvas.toDataURL(); image.style.cssText = 'width:480px;height:240px';
+            const puzzle = document.createElement('div');
+            puzzle.setAttribute('data-bk-puzzle', ''); puzzle.append(image);
+            const handle = document.createElement('button');
+            handle.setAttribute('aria-label', '\uC870\uAC01 \uBC00\uAE30');
+            handle.style.cssText = 'position:absolute;left:10px;top:260px;width:30px;height:30px';
+            handle.addEventListener('keydown', event => {
+                if (event.key === 'Enter' && Math.abs(parseInt(handle.style.left) - 220) <= 1)
+                    document.body.innerHTML = '<article class="novel-reader"><p>' + prose + '</p></article>';
+                if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+                    const direction = event.key === 'ArrowRight' ? 1 : -1;
+                    handle.style.left = (parseInt(handle.style.left) + direction * (event.shiftKey ? 1 : 4)) + 'px';
+                }
+            });
+            puzzle.append(handle); document.body.append(puzzle);
+            return await waitForBkrReader(location.href, () => false, bkrPuzzleDisplacement);
+        }""".replace("SOLVER", solver).replace("READER", reader), PROSE)
+        assert PROSE in result
         browser.close()
 
 
@@ -291,7 +391,6 @@ def test_bkr_slider_handoff_preserves_tab_and_stops_safely(monkeypatch, outcome)
         page = browser.new_page()
         reader = ExternalScraper()
         monkeypatch.setattr(reader, "_bkr_wait", lambda *args: True)
-        monkeypatch.setattr(page, "wait_for_timeout", lambda ms: None)
         loads, visibility = [], []
 
         def respond(route):
@@ -299,9 +398,8 @@ def test_bkr_slider_handoff_preserves_tab_and_stops_safely(monkeypatch, outcome)
             route.fulfill(content_type="text/html; charset=utf-8", body=(
                 '<main>자동 수집 프로그램인지 확인 조각을 오른쪽으로 끌어서 맞추세요</main>'))
 
-        def display(on):
-            visibility.append(on)
-            if not on:
+        def advance(ms):
+            if ms != 400:
                 return
             if outcome == "solve":
                 page.set_content(f'<article class="novel-reader"><p>{PROSE}</p></article>')
@@ -313,14 +411,16 @@ def test_bkr_slider_handoff_preserves_tab_and_stops_safely(monkeypatch, outcome)
                 page.goto("about:blank")
             elif outcome == "timeout":
                 from types import SimpleNamespace
-                ticks = iter([0, 301])
-                monkeypatch.setattr("external_scraper.time", SimpleNamespace(monotonic=lambda: next(ticks, 302)))
+                import external_scraper
+                future = external_scraper.time.monotonic() + 91
+                monkeypatch.setattr("external_scraper.time", SimpleNamespace(monotonic=lambda: future))
 
+        monkeypatch.setattr(page, "wait_for_timeout", advance)
         page.route("**/*", respond)
-        reader._bkr_window = SimpleNamespace(page=page, set_visible=display, close=lambda: None)
+        reader._bkr_window = SimpleNamespace(page=page, set_visible=visibility.append, close=lambda: None)
         result = reader._bkr_parse_chapter(URL + "/1-ep-1", "1", page)
         assert len(loads) == 1
-        assert visibility == ([True] if outcome == "close" else [True, False])
+        assert visibility == []
         if outcome == "solve":
             assert result["contentText"] == PROSE.strip() and not reader.abort_reason
         else:
@@ -345,7 +445,7 @@ def test_bkr_reader_verification_transitions(monkeypatch, outcome):
         def respond(route):
             loads.append(route.request.url)
             body = ('Too many verifications in a short time. Please try again in 1 hour.'
-                    if outcome == 'limited_before' else '<div data-bk-puzzle>Loading</div>')
+                    if outcome == 'limited_before' or len(loads) > 1 else '<div data-bk-puzzle>Loading</div>')
             route.fulfill(content_type='text/html; charset=utf-8', body=body)
 
         stages = iter([
@@ -359,15 +459,15 @@ def test_bkr_reader_verification_transitions(monkeypatch, outcome):
 
         def advance(ms):
             if ms == 400:
-                assert visibility == [True]
+                assert visibility == []
                 page.set_content(next(stages))
 
         monkeypatch.setattr(page, "wait_for_timeout", advance)
         page.route("**/*", respond)
         result = reader._bkr_parse_chapter(URL + "/1-ep-1", "1", page)
-        assert len(loads) == 1
-        assert visibility == ([] if outcome == 'limited_before' else [True, False])
-        assert sum("New picture" in line for line in logs) == int(outcome != 'limited_before')
+        assert len(loads) == (1 if outcome == 'refresh' else 2)
+        assert visibility == []
+        assert sum("Waiting for a new puzzle image" in line for line in logs) == int(outcome != 'limited_before')
         if outcome == 'refresh':
             assert not reader.abort_reason and result['contentText'] == PROSE.strip()
         else:
@@ -442,3 +542,71 @@ def test_bkr_user_directed_position_and_nudges():
         page.keyboard.press("Enter")
         assert page.evaluate("submitted") == 1
         browser.close()
+
+
+def test_bkr_429_identifies_verification_and_ignores_assets():
+    from types import SimpleNamespace
+
+    logs = []
+    reader = ExternalScraper(logger=logs.append)
+    response = lambda path, kind: SimpleNamespace(
+        status=429, url=f"https://020.{DOMAIN}{path}", headers={},
+        request=SimpleNamespace(resource_type=kind))
+    reader._bkr_rate_limit(response('/_cap', 'xhr'))
+    assert any('episode verification' in line and 'if needed' in line for line in logs)
+    previous = reader._bkr_retry_at
+    reader._bkr_rate_limit(response('/image.jpg', 'image'))
+    assert reader._bkr_retry_at == previous and len(logs) == 1
+
+
+def test_bkr_stale_limit_notice_does_not_hide_valid_chapter():
+    api = pytest.importorskip('playwright.sync_api')
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route('**/*', lambda route: route.fulfill(
+            content_type='text/html; charset=utf-8',
+            body=('<div>Too many verifications in a short time.</div>'
+                  f'<article class="novel-reader"><p>{PROSE}</p></article>')))
+        logs = []
+        reader = ExternalScraper(logger=logs.append)
+        chapter = reader._bkr_parse_chapter(URL + '/1-ep-1', '1', page)
+        assert chapter and chapter['contentText'] == PROSE.strip()
+        assert not reader.abort_reason
+        assert any('stale verification notice' in line for line in logs)
+        browser.close()
+
+
+def test_bkr_private_reader_carries_only_site_cookies():
+    from types import SimpleNamespace
+    from noveldb.core.external.reader_window import ReaderWindow
+
+    target = SimpleNamespace(received=[])
+    target.add_cookies = target.received.extend
+    source = SimpleNamespace(cookies=lambda: [
+        {'domain': f'.{DOMAIN}', 'name': 'session', 'value': 'one'},
+        {'domain': 'unrelated.example', 'name': 'other', 'value': 'two'},
+    ])
+    window = ReaderWindow.__new__(ReaderWindow)
+    window.scraper = ExternalScraper()
+    window._copy_site_cookies(source, target)
+    assert [cookie['name'] for cookie in target.received] == ['session']
+
+
+def test_bkr_private_reader_inherits_only_site_storage():
+    from types import SimpleNamespace
+    from noveldb.core.external.reader_window import ReaderWindow
+
+    scripts = []
+    source = SimpleNamespace(storage_state=lambda: {'origins': [
+        {'origin': f'https://020.{DOMAIN}', 'localStorage': [{'name': 'reader', 'value': 'saved'}]},
+        {'origin': 'https://unrelated.example', 'localStorage': [{'name': 'other', 'value': 'ignore'}]},
+    ]})
+    target = SimpleNamespace(add_init_script=lambda **kwargs: scripts.append(kwargs['script']))
+    window = ReaderWindow.__new__(ReaderWindow)
+    window.scraper = ExternalScraper()
+    window.scraper._context = source
+    window.page = SimpleNamespace(context=target)
+    window._inherit_site_storage()
+    assert len(scripts) == 1 and 'reader' in scripts[0] and 'saved' in scripts[0]
+    assert 'unrelated.example' not in scripts[0] and 'ignore' not in scripts[0]

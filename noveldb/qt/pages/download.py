@@ -253,7 +253,7 @@ class DownloadPage(QWidget):
         self.cache_images = Chip("Cache images", on_change=lambda on: self._run(cache_images=on))
         self.author_notices = Chip("Download Author Notices", on_change=lambda on: context.update_settings(
             lambda s: replace(s, npia=replace(s.npia, include_notices=on))))
-        self.author_notices.setToolTip("Include NovelPia author notices when downloading with the native engine.")
+        self.author_notices.setToolTip("Include npia author notices when downloading with the native engine.")
         chips_row = flow(self.skip_paid, self.number_chapters, self.generate_on_stop, self.use_cache,
                          self.cache_images, self.author_notices)
 

@@ -63,6 +63,7 @@ try {
 
 const GEN_API = 1;
 const nativeFetch = window.fetch.bind(window);
+let bkrLimited = false;
 
 const CHAPTER_WORDS = new RegExp(
     "(chapter|chap\\b|ch\\.?\\s*\\d|episode|ep\\.?\\s*\\d|\\bpart\\s*\\d|prologue|epilogue|side ?story|extra|" +
@@ -163,11 +164,16 @@ async function renderedPage(url) {
     if (carrier == null) return null;
     const bkr = isBkr(url) && /\/\d+-ep-[\w-]+\/?$/.test(new URL(url).pathname);
     const script = bkr
-        ? `(${waitForBkrReader.toString()})(${JSON.stringify(url)}, ${scrambledHangul.toString()})`
+        ? `(${waitForBkrReader.toString()})(${JSON.stringify(url)}, ${scrambledHangul.toString()}, ${bkrPuzzleDisplacement.toString()})`
         : "document.documentElement.outerHTML";
     let shown = await carrier({ op: "window", url, script, delay: bkr ? 0 : 1200 });
     if (shown && shown.pending && window.__noveldb_async) {
         shown = await window.__noveldb_async.wait(shown.pending);
+    }
+    if (bkr && (shown?.value === "BKR:429" || /HTTP 429/.test(shown?.error || ""))) {
+        bkrLimited = true;
+        await bkrCooldown();
+        return null;
     }
     return shown && typeof shown.value === "string" && shown.value ? { html: shown.value, url: url } : null;
 }
@@ -186,6 +192,7 @@ async function load(url, referer, extra) {
             status = response.status;
             finalUrl = response.url || url;
             headers = "content-type: " + (response.headers.get("content-type") || "");
+            if (status === 429 && isBkr(url)) headers += "\nretry-after: " + (response.headers.get("retry-after") || "");
             bytes = new Uint8Array(await response.arrayBuffer());
         } catch (error) {
             if (carrier == null) {
@@ -212,6 +219,13 @@ async function load(url, referer, extra) {
         bytes = (result.responseBase64 != null && result.responseBase64 !== "")
             ? base64ToBytes(result.responseBase64)
             : new TextEncoder().encode(result.responseText || "");
+    }
+    if (status === 429 && isBkr(url)) {
+        bkrLimited = true;
+        await bkrCooldown(headers.match(/^retry-after:\s*(\d+)/im)?.[1]);
+        // Let the episode reader own both rendered attempts and their delay.
+        if (carrier && /\/\d+-ep-[\w-]+\/?$/.test(new URL(url).pathname))
+            return {html: "", url};
     }
     let html = decode(bytes, headers);
     if ((REFUSED.includes(status) || (status < 400 && CHALLENGE.test(html.slice(0, 3000)))) && carrier != null) {
@@ -2798,6 +2812,7 @@ async function bkrBook(active) {
                 rows.set(slug, {url:a.origin+a.pathname+a.search, name:name || (num ? num+'화' : slug),
                                 num:num || null, isVIP:false, isPaid:false});
             }
+            const expected = Number(appPage(document).props?.episodesTotal) || 0;
             const section = document.querySelector('section:has(ul.ep-chunk), section:has(a.ep-a)');
             const total = (section || document.body).textContent.match(/총\s*([\d,]+)\s*화/);
             const title = document.querySelector('h1')?.innerText.trim() ||
@@ -2808,7 +2823,7 @@ async function bkrBook(active) {
                     author:document.querySelector('meta[name="author"]')?.content ||
                         document.querySelector('h1')?.parentElement.nextElementSibling
                             ?.querySelector('span:not(.border)')?.textContent.trim() || 'Unknown',
-                    total:total ? Number(total[1].replace(/,/g,'')) : 0, chapters:[...rows.values()]};
+                    total:expected || (total ? Number(total[1].replace(/,/g,'')) : 0), chapters:[...rows.values()]};
         };
     const more = skip => {
             for (const el of document.querySelectorAll('button,a,[role="button"],span,div')) {
@@ -2825,16 +2840,22 @@ async function bkrBook(active) {
         };
     const rows = new Map();
     let data = read();
+    let stalls = 0;
     for (let pass = 0; pass < 300 && active(); pass++) {
         for (const c of data.chapters) rows.set(c.url, c);
         if (data.total && rows.size >= data.total) break;
-        if (!more([]) && (rows.size || pass > 0)) break;
+        if (!more([]) && rows.size && !data.total) break;
+        // A click before hydration or a failed expansion can leave the same
+        // button on screen. Allow another click after the page settles.
+        const before = rows.size;
         for (let i = 0; i < 40 && active(); i++) {
             await new Promise(resolve => setTimeout(resolve, 250));
             data = read();
-            if (data.chapters.some(c => !rows.has(c.url))) break;
+            for (const c of data.chapters) rows.set(c.url, c);
+            if (rows.size > before) break;
         }
-        if (!data.chapters.some(c => !rows.has(c.url))) break;
+        stalls = rows.size > before ? 0 : stalls + 1;
+        if (stalls >= 2) break;
     }
     const chapters = data.chapters.length === rows.size ? data.chapters : [...rows.values()];
     if (!chapters.length || (data.total && chapters.length < data.total))
@@ -2849,22 +2870,129 @@ async function bkrBook(active) {
 
 // Runs inside the native WebView. The initial HTML can contain a placeholder
 // even after DOMContentLoaded. Wait for two matching, readable snapshots.
-async function waitForBkrReader(url, scrambled) {
+function bkrPuzzleDisplacement(image) {
+    const {width, height, data} = image;
+    if (width < 200 || width > 1200 || height < 100 || height > 800) return null;
+    const bright = new Uint8Array(width * height);
+    const dark = new Uint8Array(width * height);
+    for (let i = 0; i < width * height; i++) {
+        const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+        bright[i] = +(Math.min(r, g, b) > 175 && Math.max(r, g, b) - Math.min(r, g, b) < 65);
+        dark[i] = +(r < 58 && g < 58 && b < 67 && Math.max(r, g, b) - Math.min(r, g, b) < 40);
+    }
+    const seen = new Uint8Array(width * height);
+    const contours = [];
+    for (let y = 4; y < height - 4; y++) for (let x = 4; x < width - 4; x++) {
+        const start = y * width + x;
+        if (!bright[start] || seen[start]) continue;
+        const queue = [start];
+        seen[start] = 1;
+        let left = x, right = x, top = y, bottom = y;
+        for (let cursor = 0; cursor < queue.length; cursor++) {
+            const at = queue[cursor], cx = at % width, cy = (at / width) | 0;
+            left = Math.min(left, cx); right = Math.max(right, cx);
+            top = Math.min(top, cy); bottom = Math.max(bottom, cy);
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+                const nx = cx + dx, ny = cy + dy;
+                if (nx < 4 || nx >= width - 4 || ny < 4 || ny >= height - 4) continue;
+                const next = ny * width + nx;
+                if (bright[next] && !seen[next]) { seen[next] = 1; queue.push(next); }
+            }
+        }
+        if (queue.length < 150 || right - left + 1 < 25 || right - left + 1 > 100 ||
+            bottom - top + 1 < 25 || bottom - top + 1 > 100) continue;
+        let filled = 0, area = 0;
+        for (let iy = top + 4; iy < bottom - 3; iy++) for (let ix = left + 4; ix < right - 3; ix++) {
+            filled += dark[iy * width + ix]; area++;
+        }
+        contours.push({left, right, top, bottom, fraction: filled / Math.max(1, area)});
+    }
+    const pairs = [];
+    for (let i = 0; i < contours.length; i++) for (let j = i + 1; j < contours.length; j++) {
+        const a = contours[i], b = contours[j];
+        if (Math.abs((a.right - a.left) - (b.right - b.left)) > 5 ||
+            Math.abs(a.top - b.top) > 5 || Math.abs(a.bottom - b.bottom) > 5) continue;
+        const piece = a.fraction < b.fraction ? a : b, hole = a.fraction < b.fraction ? b : a;
+        if (piece.fraction < .2 && hole.fraction > piece.fraction + .25)
+            pairs.push(Math.round((hole.left + hole.right - piece.left - piece.right) / 2));
+    }
+    return pairs.length === 1 ? pairs[0] : null;
+}
+
+async function waitForBkrReader(url, scrambled, displacement) {
     const path = value => decodeURIComponent(new URL(value).pathname).replace(/\/+$/, "");
     const expected = path(url);
     let last = "";
-    for (let i = 0; i < 48; i++) {
+    let attemptedImage = null, submitted = false, refreshed = 0;
+    for (let i = 0; i < 96; i++) {
         if (location.origin !== new URL(url).origin || path(location.href) !== expected) return "";
-        const root = document.querySelector("article.novel-reader, .novel-reader-wrap article, .novel-reader");
-        if (root) {
-            const text = Array.from(root.querySelectorAll("p"), p => p.textContent).join("\n");
+        const article = document.querySelector("article.novel-reader, .novel-reader-wrap article, .novel-reader");
+        if (article) {
+            const text = Array.from(article.querySelectorAll("p"), p => p.textContent).join("\n");
             if (text === last && (text.match(/[가-힣]/g) || []).length >= 50 && !scrambled(text))
-                return root.outerHTML;
+                return article.outerHTML;
             last = text;
+        }
+        const notice = (document.body?.innerText || "").replace(/\s+/g, " ");
+        if (/too many verifications in a short time|\uC9E7\uC740 \uC2DC\uAC04\uC5D0 \uD655\uC778\uC774 \uB108\uBB34 \uB9CE\uC774 \uBC18\uBCF5/i.test(notice))
+            return "BKR:429";
+        const puzzleRoot = document.querySelector("[data-bk-puzzle]");
+        const handle = document.querySelector('button[aria-label^="\uC870\uAC01 \uBC00\uAE30"]');
+        if (puzzleRoot && handle && !handle.disabled) {
+            const candidates = [...puzzleRoot.querySelectorAll("img,canvas")].filter(el => {
+                const box = el.getBoundingClientRect();
+                return box.width >= 200 && box.height >= 100;
+            });
+            const signature = candidates.map(el => {
+                try { return el.currentSrc || el.src || el.toDataURL?.() || el.outerHTML; }
+                catch { return el.outerHTML; }
+            }).join("|");
+            if (signature !== attemptedImage) { attemptedImage = signature; submitted = false; }
+            if (!submitted && candidates.length) {
+                for (const element of candidates) {
+                    try {
+                        const canvas = document.createElement("canvas");
+                        canvas.width = element.naturalWidth || element.width;
+                        canvas.height = element.naturalHeight || element.height;
+                        const context = canvas.getContext("2d", {willReadFrequently:true});
+                        context.drawImage(element, 0, 0);
+                        const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+                        const nativeMove = displacement(pixels);
+                        if (nativeMove == null) continue;
+                        const move = Math.round(nativeMove * element.getBoundingClientRect().width / canvas.width);
+                        const before = handle.getBoundingClientRect().left;
+                        let remaining = move;
+                        for (let step = 0; step < 120 && Math.abs(remaining) > 1; step++) {
+                            const key = remaining > 0 ? "ArrowRight" : "ArrowLeft";
+                            handle.dispatchEvent(new KeyboardEvent("keydown", {key, code:key,
+                                shiftKey:Math.abs(remaining) < 4, bubbles:true, cancelable:true}));
+                            await new Promise(resolve => setTimeout(resolve, 25));
+                            remaining = Math.round(before + move - handle.getBoundingClientRect().left);
+                        }
+                        if (Math.abs(remaining) <= 1) {
+                            handle.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", code:"Enter", bubbles:true, cancelable:true}));
+                            submitted = true;
+                            break;
+                        }
+                    } catch (error) { /* An inaccessible image leaves the check unresolved. */ }
+                }
+            }
+        } else if (/\uC7A0\uC2DC \uD6C4 \uC0C8 \uADF8\uB9BC\uC744 \uB20C\uB7EC/.test(notice) && refreshed < 3) {
+            const button = [...document.querySelectorAll("button")].find(el => /\uC0C8 \uADF8\uB9BC/.test(el.textContent || ""));
+            if (button && !button.disabled) { button.click(); refreshed++; attemptedImage = null; submitted = false; }
         }
         await new Promise(resolve => setTimeout(resolve, 250));
     }
+    // A body request can be limited even if the document itself loaded.
+    if (performance.getEntriesByType("resource").some(entry =>
+        entry.responseStatus === 429 && new URL(entry.name, location.href).origin === location.origin))
+        return "BKR:429";
     return "";
+}
+
+async function bkrCooldown(seconds) {
+    const delay = Math.min(300, Number(seconds) || 60);
+    await new Promise(resolve => setTimeout(resolve, delay * 1000));
 }
 
 function isBkr(url) {
@@ -2906,6 +3034,7 @@ function bkrProse(doc, base, name) {
 async function chapter(item, listedOnly) {
     let url = acqqChapter(asuraAddress(webtoonsDesktop(dm5Desktop(item.url || ""))));
     let name = item.fullName || item.name || "";
+    if (isBkr(url)) bkrLimited = false;
     let loaded = await load(url, item.bookUrl || location.href);
     let read = { doc: parse(loaded.html), url: loaded.url };
     if (listedOnly) {
@@ -2919,11 +3048,13 @@ async function chapter(item, listedOnly) {
     }
     if (isBkr(url)) {
         let result = bkrProse(read.doc, read.url, name);
-        if (!result) {
+        for (let attempt = 0; !result && attempt < 2; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 3000));
             const shown = await renderedPage(url);
             if (shown) result = bkrProse(parse(shown.html), shown.url, name);
         }
-        return result || failure("BKR: missing or unreadable chapter prose");
+        return result || failure(bkrLimited ? "BKR: reader verification is temporarily limited after a retry" :
+            "BKR: missing or unreadable chapter prose");
     }
     let manga = await dm5MangaChapter(loaded.html, read.url);
     if (manga == null && webtoonsTitle(read.url)) {

@@ -100,11 +100,15 @@ public protocol WebPageDriving: Sendable {
     func serveLocal(_ handler: @escaping @Sendable (String, String) async -> LocalResponse?) async
     func currentURL() async -> URL?
     func html() async throws -> String
+    /// A private bitmap and recognized text for a picture check in this page, if available.
+    func pictureSnapshot() async -> Data?
     func close() async
 }
 
 public extension WebPageDriving {
     var minimumWait: TimeInterval { 0 }
+
+    func pictureSnapshot() async -> Data? { nil }
 
     func addMessageHandler(_ name: String, handler: @escaping @Sendable (String) async -> String) async {}
 

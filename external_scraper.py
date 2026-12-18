@@ -5345,6 +5345,12 @@ class ExternalScraper(SiteEnginesMixin):
             return
         text = msg.text
         lowered = text.lower()
+        # The reader prints invisible styled console probes; they contain no
+        # diagnostic information and recur on otherwise successful chapters.
+        reader_page = getattr(msg, 'page', None)
+        if ((book.get('_bkr') or (reader_page and self._is_bkr(reader_page.url)))
+                and re.fullmatch(r'%c%[do] font-size:0;color:transparent (?:NaN|\{\})', text.strip())):
+            return
         # Rbooks emits these two known browser/analytics messages on every
         # otherwise-successful product page. They do not affect scraping and
         # should not be presented to the user as downloader failures.
@@ -17946,6 +17952,112 @@ async (ids) => {
         finally:
             closed.set()
 
+    def _kpage_try_picture_puzzle(self, page, attempts=3):
+        """Read visible map labels and submit one unambiguous ordered match."""
+        from noveldb.core.external.map_puzzle import icon_answer, korean_matches, positions
+
+        frame = next((item for item in getattr(page, 'frames', ())
+                      if '\u0064\u006b\u0061\u0070\u0074\u0063\u0068\u0061' in item.url), None)
+        if frame and self._context:
+            try:
+                map_image = frame.locator('img.\u0069\u006d\u0067_\u006d\u0061\u0070').first
+                map_image.wait_for(timeout=4000)
+                requested = frame.locator('.\u0069\u0074\u0065\u006d_\u0071').all_inner_texts()
+                source = map_image.get_attribute('src')
+                if requested and source:
+                    response = self._context.request.get(source, timeout=5000)
+                    if response.ok:
+                        native = response.body()
+                        from PIL import Image
+                        from io import BytesIO
+
+                        with Image.open(BytesIO(native)) as decoded:
+                            width, height = decoded.size
+                        answer = frame.locator('#\u0069\u006e\u0070\u0044\u006b\u0061\u0070\u0074\u0063\u0068\u0061')
+                        numbered = answer.get_attribute('type') != 'hidden'
+                        picture = bounds = None
+                        if numbered:
+                            picture = frame.locator('body').screenshot(scale='css')
+                            bounds = frame.evaluate("""() => [
+                                document.querySelector('.box_qtxt').getBoundingClientRect().bottom,
+                                document.querySelector('#inpDkaptcha').getBoundingClientRect().top
+                            ]""")
+                        match = korean_matches(native, requested, picture, bounds)
+                        box = map_image.bounding_box()
+                        if match and box:
+                            markers, code = match
+                            if numbered:
+                                if not code:
+                                    return self._kpage_retry_picture(page, attempts)
+                                self.log(f'[Kpage] Matching {len(code)} numbered icons in the hidden picture check.')
+                                answer.click()
+                                answer.press_sequentially(code, delay=80)
+                            else:
+                                self.log(f'[Kpage] Matching {len(markers)} places in the hidden picture check.')
+                                for x, y in markers:
+                                    if self._stop_requested:
+                                        return False
+                                    page.mouse.click(box['x'] + x * box['width'] / width,
+                                                     box['y'] + y * box['height'] / height)
+                                    page.wait_for_timeout(180)
+                            frame.locator('#\u0062\u0074\u006e_\u0064\u006b\u0061\u0070\u0074\u0063\u0068\u0061_\u0073\u0075\u0062\u006d\u0069\u0074').click(timeout=3000)
+                            page.wait_for_timeout(1000)
+                            accepted = not (page.evaluate(self._KPAGE_SIGN_IN_STATE_JS) or {}).get('captcha')
+                            self.log('[Kpage] Picture check accepted.' if accepted else '[Kpage] Picture check was not accepted.')
+                            return accepted or self._kpage_retry_picture(page, attempts)
+            except Exception as exc:
+                self.log(f'[Kpage] Map image recognition unavailable: {exc}')
+
+        found = numbered = None
+        for attempt in range(5):
+            screenshot = page.screenshot(scale='css', timeout=5000)
+            found = positions(screenshot)
+            numbered = icon_answer(screenshot) if not found else None
+            if found or numbered:
+                break
+            if attempt < 4:
+                page.wait_for_timeout(500)
+        if found:
+            taps, submit = found
+            self.log(f'[Kpage] Matching {len(taps)} places in the hidden picture check.')
+            for x, y in taps:
+                if self._stop_requested:
+                    return False
+                page.mouse.click(x, y)
+                page.wait_for_timeout(180)
+        else:
+            if not numbered:
+                self.log('[Kpage] The hidden picture check had no clear match.')
+                return self._kpage_retry_picture(page, attempts)
+            code, answer_input, submit = numbered
+            self.log(f'[Kpage] Matching {len(code)} numbered icons in the hidden picture check.')
+            page.mouse.click(*answer_input)
+            page.keyboard.type(code)
+        page.mouse.click(*submit)
+        page.wait_for_timeout(1000)
+        accepted = not (page.evaluate(self._KPAGE_SIGN_IN_STATE_JS) or {}).get('captcha')
+        self.log('[Kpage] Picture check accepted.' if accepted else '[Kpage] Picture check was not accepted.')
+        return accepted or self._kpage_retry_picture(page, attempts)
+
+    def _kpage_retry_picture(self, page, attempts):
+        if attempts <= 1:
+            return False
+        frame = next((item for item in getattr(page, 'frames', ())
+                      if '\u0064\u006b\u0061\u0070\u0074\u0063\u0068\u0061' in item.url), None)
+        if not frame:
+            return False
+        try:
+            # A rejected submission gets a new image from the site. If nothing
+            # was submitted, use the challenge's own new-image control.
+            if not frame.locator('#\u0065\u0072\u0072\u006f\u0072').inner_text().strip():
+                frame.locator('#\u0062\u0074\u006e_\u0064\u006b\u0061\u0070\u0074\u0063\u0068\u0061_\u0072\u0065\u0073\u0065\u0074').click(timeout=2000)
+            self.log('[Kpage] Trying another picture in the hidden browser.')
+            page.wait_for_timeout(800)
+            return self._kpage_try_picture_puzzle(page, attempts - 1)
+        except Exception as exc:
+            self.log(f'[Kpage] Could not load another picture: {exc}')
+            return False
+
     def _kpage_enter_code(self, page, step, code):
         """Type `code` into the verification step's box(es) and send it."""
         code = re.sub(r'\s+', '', code or '')
@@ -17973,7 +18085,9 @@ async (ids) => {
         Returns "" once the site shows the profile as signed in, else a short reason. Only the
         site's own sign-in pages are used, with "stay signed in" ticked. A verification step goes
         to `kpage_verifier`: the person types the code the site sent, or approves the sign-in on
-        their phone. Picture puzzles stay in this tab for the person to answer.
+        their phone. A picture puzzle is read and answered in the hidden tab when its map
+        labels have a clear match. An unmatched check opens the manual verification view while
+        the browser remains hidden.
         """
         page = self._page
         if page is None:
@@ -18090,6 +18204,13 @@ async (ids) => {
                     continue
                 state = page.evaluate(self._KPAGE_SIGN_IN_STATE_JS) or {}
                 if state.get('captcha'):
+                    try:
+                        if self._kpage_try_picture_puzzle(page):
+                            submitted = time.monotonic()
+                            deadline = submitted + wait
+                            continue
+                    except Exception as exc:
+                        self.log(f'[Kpage] Automatic picture check unavailable: {exc}')
                     if self.show_verification:
                         title = f'kpage verification — profile #{ExternalScraper.browser_profile}'
                         if not self._manual_verification(
@@ -18100,8 +18221,7 @@ async (ids) => {
                         submitted = time.monotonic()
                         deadline = submitted + wait
                         continue
-                    return ('the site asked a picture puzzle that only you can answer: sign this profile in '
-                            'with Enter Browser')
+                    return 'the hidden picture check could not be solved automatically'
                 if state.get('error') and state.get('form') and state['error'] != before:
                     return f"the site stopped the sign-in: {state['error']}"
             except Exception as e:
@@ -23755,7 +23875,9 @@ async (items) => {
             /조각을\s*오른쪽으로\s*끌어서\s*맞추세요/.test(text)) return 'slider';
         return '';
     }"""
-    _BKR_LIMIT_MESSAGE = "The reader temporarily limited verification. Try again in one hour."
+    _BKR_LIMIT_MESSAGE = (
+        "The episode's reader is showing a temporary verification limit. "
+        "The book page may still open; retry the episode later.")
     _BKR_KEYBOARD_HELP = r"""() => {
         const handle = [...document.querySelectorAll('button[aria-label^="조각 밀기"]')]
             .find(el => !el.disabled && el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
@@ -24107,17 +24229,63 @@ async (items) => {
             except Exception as exc:
                 self.log(f'[BKR] Could not close the reader: {exc}')
 
+    def _bkr_try_puzzle(self, target):
+        """Use the accessible position controls when the image has one clear match."""
+        from noveldb.core.external.puzzle_position import displacement
+
+        root = target.locator('[data-bk-puzzle]').first
+        handle = target.locator('button[aria-label^="조각 밀기"]').first
+        if not root.is_visible() or not handle.is_visible() or not handle.is_enabled():
+            return False
+        images = []
+        for candidate in root.locator('img, canvas').all():
+            box = candidate.bounding_box()
+            if box and box['width'] >= 200 and box['height'] >= 100:
+                images.append(candidate)
+        images.append(root)
+        move = None
+        for image in images:
+            move = displacement(image.screenshot(scale='css', timeout=2500))
+            if move is not None:
+                break
+        if move is None:
+            return False
+        before = handle.bounding_box()
+        if not before:
+            return False
+        piece = root.locator('img').last if root.locator('img').count() > 1 else None
+        piece_before = piece.bounding_box() if piece else None
+        remaining = move
+        for _ in range(120):
+            if abs(remaining) <= 1:
+                break
+            key = 'ArrowRight' if remaining > 0 else 'ArrowLeft'
+            handle.press(key if abs(remaining) >= 4 else 'Shift+' + key,
+                         delay=25, timeout=1500)
+            after = handle.bounding_box()
+            if not after:
+                return False
+            remaining = round(before['x'] + move - after['x'])
+        if abs(remaining) > 1:
+            return False
+        if piece_before and abs(piece.bounding_box()['x'] - piece_before['x'] - move) > 2:
+            return False
+        handle.press('Enter', timeout=1500)
+        return True
+
     def _bkr_wait_for_user(self, target, episode, name):
         window = self._bkr_window
         if not window or window.page is not target:
             self.abort_reason = self._BKR_SLIDER_MESSAGE
             return False
-        self.log('[BKR] Solve the puzzle in Chrome. The download resumes automatically. '
-                 'Close the tab to cancel.')
+        self.log('[BKR] Checking the puzzle image in the hidden reader.')
         try:
-            window.set_visible(True)
-            deadline = time.monotonic() + 300
+            deadline = time.monotonic() + 90
             refresh_notice = False
+            refreshed = 0
+            puzzle_attempted = False
+            detection_failures = 0
+            submitted_at = 0.0
             while not self._stop_requested and time.monotonic() < deadline:
                 if target.is_closed():
                     self.abort_reason = 'Reader verification cancelled.'
@@ -24128,19 +24296,54 @@ async (items) => {
                 try:
                     state = target.evaluate(self._BKR_VERIFICATION)
                     if state == 'limited':
-                        self.abort_reason = self._BKR_LIMIT_MESSAGE
+                        if self._bkr_build_chapter(name, target.evaluate(self._BKR_READ) or []):
+                            self.log('[BKR] Ignored a stale verification notice; valid chapter text is present.')
+                            return True
+                        self._bkr_rate_limited = True
                         return False
                     if state == 'slider':
                         target.evaluate(self._BKR_KEYBOARD_HELP)
+                        handle = target.locator('button[aria-label^="조각 밀기"]').first
+                        if not puzzle_attempted and handle.count() and handle.is_enabled():
+                            try:
+                                if self._bkr_try_puzzle(target):
+                                    puzzle_attempted = True
+                                    submitted_at = time.monotonic()
+                                    self.log('[BKR] Submitted the matched puzzle position.')
+                                else:
+                                    detection_failures += 1
+                            except Exception as exc:
+                                detection_failures += 1
+                                self.log(f'[BKR] Automatic puzzle position unavailable: {exc}')
+                            if detection_failures >= 3:
+                                self.abort_reason = 'Could not match the reader puzzle image.'
+                                return False
+                        if submitted_at and time.monotonic() - submitted_at > 15:
+                            self.abort_reason = 'The reader did not accept the puzzle position.'
+                            return False
                     else:
                         target.evaluate("() => document.getElementById('nd-bkr-keyboard-help')?.remove()")
+                        if state == 'refresh':
+                            puzzle_attempted = False
+                            submitted_at = 0.0
+                            button = target.get_by_role('button', name='새 그림')
+                            if button.count() and button.is_enabled():
+                                if refreshed >= 3:
+                                    self.abort_reason = 'The reader rejected the puzzle after three new images.'
+                                    return False
+                                button.click(timeout=1500)
+                                refreshed += 1
+                                detection_failures = 0
+                                refresh_notice = False
                     if state == 'refresh' and not refresh_notice:
-                        self.log('[BKR] When the reader allows it, click 새 그림 (New picture) in Chrome.')
+                        self.log('[BKR] Waiting for a new puzzle image.')
                         refresh_notice = True
                     # The widget can disappear briefly between pictures. Keep the same
                     # window open until the reader has actually delivered chapter text.
                     if not state and not target.evaluate(self._BKR_BOT_CHECK):
                         if self._bkr_build_chapter(name, target.evaluate(self._BKR_READ) or []):
+                            if submitted_at:
+                                self.log('[BKR] Puzzle cleared; valid chapter text received.')
                             return True
                     target.wait_for_timeout(400)
                 except Exception as exc:
@@ -24151,12 +24354,6 @@ async (items) => {
         except Exception as exc:
             self.abort_reason = ('Reader verification cancelled.' if target.is_closed()
                                  else f'Could not complete reader verification: {exc}')
-        finally:
-            if not target.is_closed():
-                try:
-                    window.set_visible(False)
-                except Exception:
-                    self.close_bkr_reader()
         return False
 
     @timed_chapter
@@ -24184,26 +24381,40 @@ async (items) => {
         for attempt in range(2):
             if not self._bkr_wait():
                 return None
+            self._bkr_rate_limited = False
             result = self._bkr_load_chapter(url, name, page or self._page)
             if result:
                 self._bkr_failures = 0
                 return result
             if self._stop_requested or self.abort_reason:
                 return None
+            if self._bkr_rate_limited and attempt:
+                self.abort_reason = self._BKR_LIMIT_MESSAGE
+                self.log(f'[BKR] {name}: {self.abort_reason}')
+                return None
             delay = min(60, 3 * 2 ** min(5, failures + attempt))
+            if self._bkr_rate_limited:
+                delay = 60
             self._bkr_retry_at = max(getattr(self, '_bkr_retry_at', 0), time.monotonic() + delay)
             if not attempt:
-                self.log(f'[BKR] {name}: waiting before reloading the episode.')
+                self.log(f'[BKR] {name}: waiting {delay}s before reloading the episode.')
         self._bkr_failures = failures + 1
         return None
 
     def _bkr_rate_limit(self, response):
         if response.status != 429 or not self._is_bkr(response.url):
             return
+        path = urllib.parse.urlsplit(response.url).path
+        verification = path.startswith(('/\u005f\u0070\u007a', '/\u005f\u0063\u0061\u0070'))
+        resource_type = getattr(getattr(response, 'request', None), 'resource_type', '')
+        if not verification and resource_type not in ('document', 'xhr', 'fetch'):
+            return  # a limited image or other asset does not limit the chapter
         delay = response.headers.get('retry-after', '')
         seconds = min(300, int(delay)) if delay.isdigit() else 60
         self._bkr_retry_at = max(getattr(self, '_bkr_retry_at', 0), time.monotonic() + seconds)
-        self.log(f'[BKR] Rate limited. Waiting {seconds}s before the next request.')
+        self._bkr_rate_limited = True
+        kind = 'episode verification' if verification else 'reader content'
+        self.log(f'[BKR] HTTP 429 on {kind}; a retry will wait at least {seconds}s if needed.')
 
     def _bkr_load_chapter(self, url, name, target):
         origin = urllib.parse.urlsplit(url)
@@ -24268,12 +24479,17 @@ async (items) => {
                     return None
                 verification = target.evaluate(self._BKR_VERIFICATION)
                 if verification == 'limited':
-                    self.abort_reason = self._BKR_LIMIT_MESSAGE
-                    self.log(f'[BKR] {name}: {self.abort_reason}')
+                    chapter = self._bkr_build_chapter(name, target.evaluate(self._BKR_READ) or [])
+                    if chapter:
+                        self.log('[BKR] Ignored a stale verification notice; valid chapter text is present.')
+                        return chapter
+                    self._bkr_rate_limited = True
+                    self.log(f'[BKR] {name}: the reader is showing a temporary verification limit.')
                     return None
                 if verification:
                     if not self._bkr_wait_for_user(target, episode, name):
-                        self.log(f'[BKR] {name}: {self.abort_reason}')
+                        if self.abort_reason:
+                            self.log(f'[BKR] {name}: {self.abort_reason}')
                         return None
                     previous = None
                     remaining = 32
@@ -24287,6 +24503,8 @@ async (items) => {
                 elif parts and parts == previous:
                     chapter = self._bkr_build_chapter(name, parts)
                     if chapter:
+                        if attempted:
+                            self.log('[BKR] Reader verification cleared; valid chapter text received.')
                         return chapter
                 previous = None if blocked else parts
                 target.wait_for_timeout(300)

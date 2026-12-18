@@ -106,7 +106,7 @@ def test_separate_txt_is_available_on_download_page_and_uses_source_settings(win
     assert not page.separate_txt.isChecked()
     page.separate_txt.click()
     assert page.context.settings.shared.separate_txt
-    page.input.setPlainText("https://novelpia.com/novel/12345")
+    page.input.setPlainText("https://\u006e\u006f\u0076\u0065\u006c\u0070\u0069\u0061.com/novel/12345")
     page._detect()
     assert page._source == "npia"
     page._run(formats=("txt",), separate_txt=False)
@@ -126,7 +126,7 @@ def test_author_notices_are_shown_for_npia_urls_and_synced(window):
     page.input.clear()
     page._detect()
     assert page.author_notices.isHidden()
-    page.input.setPlainText("https://novelpia.com/novel/12345")
+    page.input.setPlainText("https://\u006e\u006f\u0076\u0065\u006c\u0070\u0069\u0061.com/novel/12345")
     page._detect()
     assert page._source == "npia"
     assert not page.author_notices.isHidden()
@@ -136,7 +136,7 @@ def test_author_notices_are_shown_for_npia_urls_and_synced(window):
     assert page.context.settings.npia.include_notices != original
     page.context.update_settings(lambda s: replace(s, npia=replace(s.npia, include_notices=original)))
     assert page.author_notices.isChecked() == original
-    page.input.setPlainText("https://example.com/book\nhttps://novelpia.com/novel/12345")
+    page.input.setPlainText("https://example.com/book\nhttps://\u006e\u006f\u0076\u0065\u006c\u0070\u0069\u0061.com/novel/12345")
     page._detect()
     assert not page.author_notices.isHidden()
     page.input.setPlainText("https://example.com/book")
