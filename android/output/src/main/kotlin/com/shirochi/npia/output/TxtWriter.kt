@@ -55,14 +55,24 @@ object HtmlText {
     private val blockBreaks = Regex("""(?i)<\s*(br|/p|/div|/h[1-6]|/li|/blockquote)\b[^>]*>""")
     private val scripts = Regex("""(?is)<(script|style)\b.*?</\1>""")
     private val tags = Regex("""<[^>]+>""")
-    private val blankRuns = Regex("""\n{3,}""")
+    // Paragraphs come out a blank line apart; a source's own blank line (an empty paragraph, such
+    // as kpage's &nbsp; spacer) adds a second one, so at most two blank lines in a row.
+    private val blankRuns = Regex("""\n{4,}""")
+    private val spaceOnlyLines = Regex("""(?m)^[ \t]+$""")
+    private val numericEntities = Regex("""&#(x[0-9A-Fa-f]+|[0-9]+);""")
     private val entities = mapOf("&nbsp;" to " ", "&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&apos;" to "'")
 
     /** Rough HTML-to-text for chapter bodies: block tags become newlines, tags are dropped, entities decoded. */
     fun plainText(html: String): String {
         var text = html.replace(blockBreaks, "\n").replace(scripts, "").replace(tags, "")
         for ((entity, value) in entities) text = text.replace(entity, value)
-        text = text.replace("&amp;", "&").replace("\r\n", "\n").replace(blankRuns, "\n\n")
+        text = text.replace(numericEntities) { match ->
+            val code = match.groupValues[1]
+            val point = if (code.startsWith("x")) code.drop(1).toIntOrNull(16) else code.toIntOrNull()
+            if (point == null || point !in 1..0x10FFFF) match.value else String(Character.toChars(point))
+        }
+        text = text.replace("&amp;", "&").replace("\r\n", "\n").replace('\u00A0', ' ')
+            .replace(spaceOnlyLines, "").replace(blankRuns, "\n\n\n")
         return text.trim()
     }
 }

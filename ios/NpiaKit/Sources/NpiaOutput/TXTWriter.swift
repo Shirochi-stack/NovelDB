@@ -67,8 +67,28 @@ public enum HTMLText {
         for (entity, value) in entities {
             text = text.replacingOccurrences(of: entity, with: value)
         }
+        text = decodeNumericEntities(text)
         text = text.replacingOccurrences(of: "\r\n", with: "\n")
-        text = text.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        text = text.replacingOccurrences(of: "\u{00A0}", with: " ")
+        text = text.replacingOccurrences(of: #"(?m)^[ \t]+$"#, with: "", options: .regularExpression)
+        // Paragraphs come out a blank line apart; a source's own blank line (an empty paragraph,
+        // such as kpage's &nbsp; spacer) adds a second one, so at most two blank lines in a row.
+        text = text.replacingOccurrences(of: #"\n{4,}"#, with: "\n\n\n", options: .regularExpression)
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `&#160;` / `&#xA0;` style entities as their characters.
+    static func decodeNumericEntities(_ text: String) -> String {
+        guard text.contains("&#") else { return text }
+        let pattern = try! NSRegularExpression(pattern: "&#(x[0-9A-Fa-f]+|[0-9]+);")
+        var out = text
+        for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+            guard let whole = Range(match.range, in: out), let codeRange = Range(match.range(at: 1), in: text) else { continue }
+            let code = String(text[codeRange])
+            let value = code.hasPrefix("x") ? UInt32(code.dropFirst(), radix: 16) : UInt32(code)
+            guard let point = value, point > 0, let scalar = Unicode.Scalar(point) else { continue }
+            out.replaceSubrange(whole, with: String(Character(scalar)))
+        }
+        return out
     }
 }

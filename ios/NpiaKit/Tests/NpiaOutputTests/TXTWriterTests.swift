@@ -54,4 +54,9 @@ final class TXTWriterTests: XCTestCase {
         shared.namingMode = .id
         XCTAssertEqual(Writers.baseName(for: book, settings: shared), "7 (3-end)")
     }
+
+    func testBlankParagraphsAndNumericEntities() {
+        let html = "<p>A</p>\n<p>&#160;</p>\n<p>B</p>\n<p>C &#x2014; D</p>"
+        XCTAssertEqual(HTMLText.plainText(html), "A\n\n\nB\n\nC \u{2014} D")
+    }
 }

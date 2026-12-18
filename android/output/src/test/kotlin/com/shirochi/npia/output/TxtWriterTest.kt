@@ -60,4 +60,10 @@ class TxtWriterTest {
         assertEquals("Title (3-end)", Writers.baseName(book, SharedSettings(appendRange = true, rangeFrom = 3)))
         assertEquals("7 (3-end)", Writers.baseName(book, SharedSettings(appendRange = true, rangeFrom = 3, namingMode = NamingMode.ID)))
     }
+
+    @Test
+    fun blankParagraphsAndNumericEntities() {
+        val html = "<p>A</p>\n<p>&#160;</p>\n<p>B</p>\n<p>C &#x2014; D</p>"
+        assertEquals("A\n\n\nB\n\nC \u2014 D", HtmlText.plainText(html))
+    }
 }
