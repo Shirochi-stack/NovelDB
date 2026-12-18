@@ -122,7 +122,8 @@ class SignInPage:
         if script == self.scraper._KPAGE_SIGN_IN_STATE_JS:
             return {"captcha": self.outcome == "captcha", "form": True, "path": "/login/",
                     "error": "Wrong password" if self.outcome == "refused" else ""}
-        self.kept = True  # the "stay signed in" box
+        if _args and _args[0] == self.scraper._KPAGE_STAY_SIGNED_IN:
+            self.kept = True  # the "stay signed in" box
         return None
 
     def get_by_role(self, role, name, exact):
@@ -214,6 +215,17 @@ def test_the_account_the_browser_remembers_is_chosen_and_nothing_is_typed(scrape
     page = scraper._page = RememberedPage(scraper)
     assert scraper.kpage_sign_in() == ""
     assert page.chosen == ["first@example.com"] and page.typed == {}
+    assert page.kept  # a remembered account signs in to stay, too
+
+
+def test_enter_browser_ticks_stay_signed_in_on_the_form_and_the_qr_code_page(scraper):
+    scripts = []
+    scraper._context = SimpleNamespace(add_init_script=lambda script: scripts.append(script))
+    scraper._keep_signed_in_by_default()
+    assert 'input[name="saveSignedIn"]' in scripts[0]  # the account form
+    assert 'input[name="staySignedIn"]' in scripts[0]  # the QR code page
+    assert f"accounts.{scraper._KPAGE_COOKIE_DOMAIN}" in scripts[0]
+    scraper._context = None
 
 
 def test_the_saved_account_is_the_one_chosen_among_the_remembered(scraper):

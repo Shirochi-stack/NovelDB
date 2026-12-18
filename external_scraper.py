@@ -4726,27 +4726,31 @@ class ExternalScraper(SiteEnginesMixin):
         if root:
             shutil.rmtree(root, ignore_errors=True)
 
-    def _keep_signed_in_by_default(self):
-        """Tick "stay signed in" on the kpage sign-in form when Enter Browser shows it.
+    # The "stay signed in" boxes of the kpage sign-in pages: `saveSignedIn` on the account form,
+    # `staySignedIn` on the QR code page (and the quick sign-in page of remembered accounts).
+    _KPAGE_STAY_SIGNED_IN = 'input[name="saveSignedIn"], input[name="staySignedIn"]'
 
-        Unticked, the sign-in is for the browser session only and has to be done again soon;
-        ticked, the site keeps it for about a month. The box can be cleared before signing in.
+    def _keep_signed_in_by_default(self):
+        """Tick "stay signed in" on the kpage sign-in pages when Enter Browser shows them.
+
+        Unticked, the sign-in is for the browser session only and the site ends it within days;
+        ticked, the site keeps it for about a month. Each box is ticked once when it appears
+        (switching between the account form and the QR code draws a new one), so a box the
+        user clears stays cleared.
         """
         script = """
 (() => {
   if (location.hostname !== 'accounts.__DOMAIN__') return;
-  let tries = 0;
-  const timer = setInterval(() => {
-    const keep = document.querySelector('input[name="saveSignedIn"]');
-    if (keep) {
+  const seen = new WeakSet();
+  setInterval(() => {
+    for (const keep of document.querySelectorAll('__BOXES__')) {
+      if (seen.has(keep)) continue;
+      seen.add(keep);
       if (!keep.checked) keep.click();
-      clearInterval(timer);
-    } else if (++tries > 40) {
-      clearInterval(timer);
     }
   }, 250);
 })();
-""".replace('__DOMAIN__', self._KPAGE_COOKIE_DOMAIN)
+""".replace('__DOMAIN__', self._KPAGE_COOKIE_DOMAIN).replace('__BOXES__', self._KPAGE_STAY_SIGNED_IN)
         try:
             self._context.add_init_script(script=script)
         except Exception:
@@ -17929,6 +17933,7 @@ async (ids) => {
                         if user.lower() in (remembered.nth(index).inner_text() or '').lower():
                             choice = remembered.nth(index)
                             break
+                    self._kpage_tick_stay_signed_in(page)
                     choice.click()
                     picked = typed = True
                     submitted = time.monotonic()
@@ -17942,10 +17947,7 @@ async (ids) => {
                         filled = True
                         account.first.fill(user)
                         page.locator('input[name="password"]').first.fill(password)
-                        page.evaluate("""() => {
-                            const keep = document.querySelector('input[name="saveSignedIn"]');
-                            if (keep && !keep.checked) keep.click();
-                        }""")
+                        self._kpage_tick_stay_signed_in(page)
                         page.locator('button[type="submit"].submit').first.click()
                         typed, submitted = True, time.monotonic()
                         continue
@@ -17967,6 +17969,17 @@ async (ids) => {
         where = (state.get('path') or '') if host().startswith('accounts.') else host()
         return (f'the site wants another step ({where}), such as a confirmation on your phone'
                 if typed else 'the sign-in form did not come up')
+
+    def _kpage_tick_stay_signed_in(self, page):
+        """Tick the sign-in page's "stay signed in" box, so the sign-in lasts a month, not days."""
+        try:
+            page.evaluate(
+                "(selector) => { for (const keep of document.querySelectorAll(selector)) "
+                "if (!keep.checked) keep.click(); }",
+                self._KPAGE_STAY_SIGNED_IN,
+            )
+        except Exception:
+            pass
 
     def kpage_restore_sign_in(self):
         """Sign the profile in use in again: with the account its browser remembers on the site's
