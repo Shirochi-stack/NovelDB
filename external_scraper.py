@@ -17848,7 +17848,7 @@ async (ids) => {
     () => {
         const shown = (element) => !!element && element.getClientRects().length > 0;
         const all = (selector) => [...document.querySelectorAll(selector)].filter(shown);
-        const error = all('.desc_error, [class*="error" i], [role="alertdialog"]').filter((element) => !element.closest('[class*="tip" i]'))
+        const error = all('.desc_error, [class*="error" i], [role="alertdialog"], .layer_body, .kc_layer_body').filter((element) => !element.closest('[class*="tip" i]'))
             .map((element) => (element.innerText || '').trim()).filter(Boolean)[0] || '';
         return {
             captcha: all('iframe[src*="captcha" i], [class*="captcha" i], [id*="captcha" i]').length > 0,
@@ -17881,7 +17881,7 @@ async (ids) => {
         const text = (document.body.innerText || '');
         const approve = !boxes.length && !document.querySelector('input[name="loginId"]')
             && /\uCE74\uCE74\uC624\uD1A1|Ka\u006baoTalk/i.test(text) && /승인|확인|인증|approve|confirm|verif/i.test(text);
-        const error = [...document.querySelectorAll('.desc_error, [class*="error" i], [role="alertdialog"]')].filter(shown).filter((element) => !element.closest('[class*="tip" i]'))
+        const error = [...document.querySelectorAll('.desc_error, [class*="error" i], [role="alertdialog"], .layer_body, .kc_layer_body')].filter(shown).filter((element) => !element.closest('[class*="tip" i]'))
             .map((element) => (element.innerText || '').trim()).filter(Boolean)[0] || '';
         return {code: boxes.length, digits: boxes.length > 1 && boxes.every((input) => input.maxLength === 1),
                 approve, prompt, error: error.slice(0, 160), path: location.pathname};
@@ -18045,7 +18045,7 @@ async (ids) => {
                 if state.get('captcha'):
                     return 'the site asked for a captcha, which only you can answer'
                 if state.get('error') and state.get('form') and state['error'] != before:
-                    return f"the site did not accept the account: {state['error']}"
+                    return f"the site stopped the sign-in: {state['error']}"
             except Exception as e:
                 if 'navigation' in str(e).lower() or 'context was destroyed' in str(e).lower():
                     continue  # the page moved on while it was being read
@@ -18053,8 +18053,26 @@ async (ids) => {
         if self._stop_requested:
             return 'stopped'
         where = (state.get('path') or '') if host().startswith('accounts.') else host()
-        return (f'the site wants another step ({where}), such as a confirmation on your phone'
-                if typed else 'the sign-in form did not come up')
+        saved = self._kpage_sign_in_snapshot(page)
+        return ((f'the site wants another step ({where}), such as a confirmation on your phone' if typed
+                 else 'the sign-in form did not come up')
+                + (f'; what the page showed is saved in {saved}' if saved else ''))
+
+    def _kpage_sign_in_snapshot(self, page):
+        """Keep a picture and the text of a sign-in page that stopped where the sign-in cannot
+        tell why, for the person to look at. The password box shows dots; its value is never
+        written. Returns the picture's path, or '' when nothing could be saved."""
+        try:
+            folder = os.path.join(_get_app_data_dir(), 'logs')
+            os.makedirs(folder, exist_ok=True)
+            base = os.path.join(folder, f'kpage-sign-in-profile-{ExternalScraper.browser_profile}')
+            page.screenshot(path=base + '.png', full_page=True, timeout=_page_ms(10000))
+            text = page.evaluate("() => location.href + '\\n\\n' + (document.body ? document.body.innerText : '')")
+            with open(base + '.txt', 'w', encoding='utf-8') as handle:
+                handle.write(str(text or ''))
+            return base + '.png'
+        except Exception:
+            return ''
 
     def _kpage_tick_stay_signed_in(self, page):
         """Tick the sign-in page's "stay signed in" box, so the sign-in lasts a month, not days."""
@@ -23664,6 +23682,14 @@ async (items) => {
         return parts;
     }"""
 
+    # The notice the site shows instead of the text while it checks for automated readers
+    # ("checking whether you are an automated program"; "the text appears shortly").
+    _BKR_BOT_CHECK = r"""() => !!document.body &&
+        /자동\s*수집\s*프로그램인지\s*확인/.test(document.body.innerText || '')"""
+    _BKR_BOT_CHECK_MESSAGE = (
+        "The site now shows chapter text only after its bot check, which the downloader does not "
+        "pass. The book's details and episode list still load; its chapters can't be downloaded.")
+
     @staticmethod
     def _bkr_valid_prose(text):
         # A decoy can be thousands of Hangul syllables with almost no common
@@ -23868,6 +23894,8 @@ async (items) => {
         if '본문 미확보' in name:
             self.log(f'[BKR] {name}: marked unavailable by the site.')
             return {'chapterName': name, '_locked': True}
+        if self.abort_reason:
+            return None
         # A successful document load can still leave a failed body request.
         # Retry this episode before the batch advances to the next one.
         failures = getattr(self, '_bkr_failures', 0)
@@ -23878,7 +23906,7 @@ async (items) => {
             if result:
                 self._bkr_failures = 0
                 return result
-            if self._stop_requested:
+            if self._stop_requested or self.abort_reason:
                 return None
             delay = min(60, 3 * 2 ** min(5, failures + attempt))
             self._bkr_retry_at = max(getattr(self, '_bkr_retry_at', 0), time.monotonic() + delay)
@@ -23950,6 +23978,12 @@ async (items) => {
                         return chapter
                 previous = parts
                 target.wait_for_timeout(300)
+            if not previous and target.evaluate(self._BKR_BOT_CHECK):
+                # The site holds the text behind its bot check (Turnstile, puzzles). The
+                # downloader does not get past it: stop instead of retrying every episode.
+                self.abort_reason = self._BKR_BOT_CHECK_MESSAGE
+                self.log(f'[BKR] {name}: {self.abort_reason}')
+                return None
             reason = 'unreadable reader text' if any(p.get('text') for p in previous or []) else 'empty reader'
             self.log(f'[BKR] {name}: {reason} after waiting for the chapter.')
         except Exception as exc:

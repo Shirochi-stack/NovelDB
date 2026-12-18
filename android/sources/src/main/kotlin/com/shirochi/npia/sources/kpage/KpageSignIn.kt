@@ -92,7 +92,7 @@ object KpageSignIn {
         out.prompt = [...new Set(lines)].slice(0, 6).join('\n').slice(0, 500);
         const text = document.body ? (document.body.innerText || '') : '';
         out.approve = !boxes.length && !out.form && /\uCE74\uCE74\uC624\uD1A1|Ka\u006baoTalk/i.test(text) && /승인|확인|인증|approve|confirm|verif/i.test(text);
-        out.error = ([...document.querySelectorAll('.desc_error, [class*="error" i], [role="alertdialog"]')].filter(shown).filter((element) => !element.closest('[class*="tip" i]'))
+        out.error = ([...document.querySelectorAll('.desc_error, [class*="error" i], [role="alertdialog"], .layer_body, .kc_layer_body')].filter(shown).filter((element) => !element.closest('[class*="tip" i]'))
             .map((element) => (element.innerText || '').trim()).filter(Boolean)[0] || '').slice(0, 160);
         return out;
     """.trimIndent()
@@ -270,7 +270,7 @@ object KpageSignIn {
                 continue
             }
             if (state.captcha) return Outcome("", "the site asked for a captcha, which only you can answer (sign in in the Browser tab)")
-            if (state.error.isNotEmpty() && state.form && state.error != before) return Outcome("", "the site did not accept the account: ${state.error}")
+            if (state.error.isNotEmpty() && state.form && state.error != before) return Outcome("", "the site stopped the sign-in: ${state.error}")
         }
         val where = last?.let { if (it.host == ACCOUNTS_HOST) it.path else it.host }.orEmpty()
         return Outcome("", if (typed) "the site wants another step ($where)" else "the sign-in form did not come up")

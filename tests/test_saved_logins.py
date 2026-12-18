@@ -176,6 +176,20 @@ def test_a_sign_in_that_needs_a_person_is_reported_not_forced(scraper, outcome, 
     assert said in scraper.kpage_sign_in("name@example.com", "pw")
 
 
+def test_a_stuck_sign_in_keeps_a_picture_of_the_page(scraper, tmp_path, monkeypatch):
+    import external_scraper
+
+    monkeypatch.setattr(external_scraper, "_get_app_data_dir", lambda: str(tmp_path / "app"))
+    page = scraper._page = SignInPage(scraper, outcome="stuck")
+    page.screenshot = lambda path, **_kwargs: open(path, "wb").close()
+    original = page.evaluate
+    page.evaluate = lambda script, *args: "https://x/login/\n\nA pop-up" if "location.href +" in script else original(script, *args)
+    reason = scraper.kpage_sign_in("name@example.com", "pw")
+    folder = tmp_path / "app" / "logs"
+    assert "another step" in reason and str(folder / "kpage-sign-in-profile-3.png") in reason
+    assert (folder / "kpage-sign-in-profile-3.txt").read_text(encoding="utf-8").endswith("A pop-up")
+
+
 class TipPage(SignInPage):
     """The form shows a note for the site's own mail addresses before anything is sent, and the
     sign-in goes through a few seconds after the form is sent."""
