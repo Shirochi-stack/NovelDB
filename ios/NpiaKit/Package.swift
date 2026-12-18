@@ -36,7 +36,7 @@ let package = Package(
         .target(name: "NpiaUpload", dependencies: ["NpiaCore", "ZIPFoundation"]),
         // One adapter per source codename.
         .target(name: "NpiaSources", dependencies: ["NpiaCore", "SwiftSoup", "ZIPFoundation"],
-                resources: [.copy("Reader/Resources"), .copy("Hard/HardResources"), .copy("Kpage/Resources")]),
+                resources: [.copy("Reader/Resources"), .copy("Hard/HardResources"), .copy("Kpage/Picture")]),
         // The app's own updates: build number, release manifest, check, and verified download.
         .target(name: "NpiaUpdate"),
         // Download queue that wires sources, images, writers, and uploads together.

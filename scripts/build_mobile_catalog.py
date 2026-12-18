@@ -127,7 +127,7 @@ def main() -> int:
     picture = (ROOT / "scripts" / "kpage" / "picture.js").read_bytes().replace(b"\r\n", b"\n")
     outputs[ROOT / "android" / "sources" / "src" / "main" / "resources" / "com" / "shirochi" /
             "npia" / "sources" / "kpage" / "picture.js"] = picture
-    outputs[ROOT / "ios" / "NpiaKit" / "Sources" / "NpiaSources" / "Kpage" / "Resources" /
+    outputs[ROOT / "ios" / "NpiaKit" / "Sources" / "NpiaSources" / "Kpage" / "Picture" /
             "picture.js"] = picture
     for path, data in outputs.items():
         if path.exists() and path.read_bytes() == data:

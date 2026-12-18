@@ -19,7 +19,7 @@ public protocol KpageSignInPrompter: Sendable {
 /// their phone. A picture check is read in the hidden page; unclear images open for manual completion.
 public enum KpageSignIn {
     private static var pictureScript: String {
-        guard let url = Bundle.module.url(forResource: "picture", withExtension: "js", subdirectory: "Resources")
+        guard let url = Bundle.module.url(forResource: "picture", withExtension: "js", subdirectory: "Picture")
             ?? Bundle.module.url(forResource: "picture", withExtension: "js") else { return "" }
         return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
     }
