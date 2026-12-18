@@ -75,6 +75,14 @@ class KpageSignInTests {
     }
 
     @Test
+    fun aNoteTheFormShowedBeforeSendingIsNotARefusal() = runTest {
+        // The site's tip for its own mail addresses shows before and after the form is sent.
+        val tip = """{"host":"${KpageSignIn.ACCOUNTS_HOST}","path":"/login/","form":true,"error":"TIP Please enter your ID"}"""
+        val page = SignInPage(tip, tip, tip, tip, tip, tip, tip, tip, tip, signedIn)
+        assertTrue(signIn(page, Person()).signedIn)
+    }
+
+    @Test
     fun aVerificationCodeIsAskedForAndEntered() = runTest {
         val page = SignInPage(form, waiting, waiting, waiting, waiting, waiting, waiting, codeStep, codeStep, signedIn)
         val person = Person("123 456")

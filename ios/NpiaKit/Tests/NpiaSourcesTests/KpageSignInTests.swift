@@ -92,6 +92,13 @@ final class KpageSignInTests: XCTestCase {
         XCTAssertTrue(page.closed)
     }
 
+    func testANoteTheFormShowedBeforeSendingIsNotARefusal() async {
+        // The site's tip for its own mail addresses shows before and after the form is sent.
+        let tip = #"{"host":"\#(KpageSignIn.accountsHost)","path":"/login/","form":true,"error":"TIP Please enter your ID"}"#
+        let outcome = await signIn(SignInFakePage(Array(repeating: tip, count: 9) + [signedIn]), SignInPerson())
+        XCTAssertTrue(outcome.signedIn)
+    }
+
     func testAVerificationCodeIsAskedForAndEntered() async {
         let page = SignInFakePage([form] + Array(repeating: waiting, count: 6) + [codeStep, codeStep, signedIn])
         let person = SignInPerson(["123 456"])

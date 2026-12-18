@@ -17848,7 +17848,7 @@ async (ids) => {
     () => {
         const shown = (element) => !!element && element.getClientRects().length > 0;
         const all = (selector) => [...document.querySelectorAll(selector)].filter(shown);
-        const error = all('[class*="error" i], [role="alert"]')
+        const error = all('.desc_error, [class*="error" i], [role="alertdialog"]').filter((element) => !element.closest('[class*="tip" i]'))
             .map((element) => (element.innerText || '').trim()).filter(Boolean)[0] || '';
         return {
             captcha: all('iframe[src*="captcha" i], [class*="captcha" i], [id*="captcha" i]').length > 0,
@@ -17881,7 +17881,7 @@ async (ids) => {
         const text = (document.body.innerText || '');
         const approve = !boxes.length && !document.querySelector('input[name="loginId"]')
             && /\uCE74\uCE74\uC624\uD1A1|Ka\u006baoTalk/i.test(text) && /승인|확인|인증|approve|confirm|verif/i.test(text);
-        const error = [...document.querySelectorAll('[class*="error" i], [role="alert"]')].filter(shown)
+        const error = [...document.querySelectorAll('.desc_error, [class*="error" i], [role="alertdialog"]')].filter(shown).filter((element) => !element.closest('[class*="tip" i]'))
             .map((element) => (element.innerText || '').trim()).filter(Boolean)[0] || '';
         return {code: boxes.length, digits: boxes.length > 1 && boxes.every((input) => input.maxLength === 1),
                 approve, prompt, error: error.slice(0, 160), path: location.pathname};
@@ -17957,6 +17957,7 @@ async (ids) => {
         deadline = time.monotonic() + wait
         submitted = 0.0
         state = {}
+        before = ''
         while time.monotonic() < deadline and not self._stop_requested:
             try:
                 page.wait_for_timeout(500)
@@ -18000,6 +18001,9 @@ async (ids) => {
                             return ("the site asked for the account's password, and none is saved for "
                                     "this profile (Settings, kpage login)")
                         filled = True
+                        # A note the form shows before anything is sent (kpage's tip for its own
+                        # mail addresses) is not a refusal.
+                        before = (page.evaluate(self._KPAGE_SIGN_IN_STATE_JS) or {}).get('error') or ''
                         account.first.fill(user)
                         page.locator('input[name="password"]').first.fill(password)
                         self._kpage_tick_stay_signed_in(page)
@@ -18040,7 +18044,7 @@ async (ids) => {
                 state = page.evaluate(self._KPAGE_SIGN_IN_STATE_JS) or {}
                 if state.get('captcha'):
                     return 'the site asked for a captcha, which only you can answer'
-                if state.get('error') and state.get('form'):
+                if state.get('error') and state.get('form') and state['error'] != before:
                     return f"the site did not accept the account: {state['error']}"
             except Exception as e:
                 if 'navigation' in str(e).lower() or 'context was destroyed' in str(e).lower():

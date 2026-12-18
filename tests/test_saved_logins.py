@@ -121,7 +121,7 @@ class SignInPage:
                     else {"status": 200, "signedOut": True})
         if script == self.scraper._KPAGE_SIGN_IN_STATE_JS:
             return {"captcha": self.outcome == "captcha", "form": True, "path": "/login/",
-                    "error": "Wrong password" if self.outcome == "refused" else ""}
+                    "error": "Wrong password" if self.outcome == "refused" and self.typed else ""}
         if _args and _args[0] == self.scraper._KPAGE_STAY_SIGNED_IN:
             self.kept = True  # the "stay signed in" box
         return None
@@ -174,6 +174,29 @@ def test_a_live_account_session_signs_in_without_typing_anything(scraper):
 def test_a_sign_in_that_needs_a_person_is_reported_not_forced(scraper, outcome, said):
     scraper._page = SignInPage(scraper, outcome=outcome)
     assert said in scraper.kpage_sign_in("name@example.com", "pw")
+
+
+class TipPage(SignInPage):
+    """The form shows a note for the site's own mail addresses before anything is sent, and the
+    sign-in goes through a few seconds after the form is sent."""
+
+    def __init__(self, scraper):
+        super().__init__(scraper, outcome="slow")
+        self.reads = 0
+
+    def evaluate(self, script, *args):
+        if script == self.scraper._KPAGE_SIGN_IN_STATE_JS:
+            self.reads += 1
+            if self.reads > 3:
+                self.signed_in, self.url = True, f"https://page.{self.domain}/"
+            return {"captcha": False, "form": True, "path": "/login/",
+                    "error": "TIP Please enter your ID if you have already subscribed to the mail."}
+        return super().evaluate(script, *args)
+
+
+def test_a_note_the_form_showed_before_sending_is_not_a_refusal(scraper):
+    scraper._page = TipPage(scraper)
+    assert scraper.kpage_sign_in("name@example.com", "pw") == ""
 
 
 class RememberedPage(SignInPage):

@@ -85,7 +85,7 @@ public enum KpageSignIn {
     out.prompt = [...new Set(lines)].slice(0, 6).join('\n').slice(0, 500);
     const text = document.body ? (document.body.innerText || '') : '';
     out.approve = !boxes.length && !out.form && /\uCE74\uCE74\uC624\uD1A1|Ka\u006baoTalk/i.test(text) && /승인|확인|인증|approve|confirm|verif/i.test(text);
-    out.error = ([...document.querySelectorAll('[class*="error" i], [role="alert"]')].filter(shown)
+    out.error = ([...document.querySelectorAll('.desc_error, [class*="error" i], [role="alertdialog"]')].filter(shown).filter((element) => !element.closest('[class*="tip" i]'))
         .map((element) => (element.innerText || '').trim()).filter(Boolean)[0] || '').slice(0, 160);
     return out;
     """#
@@ -203,6 +203,9 @@ public enum KpageSignIn {
         var typed = false, picked = false, filled = false, approveSaid = false
         var submitted: TimeInterval = 0
         var asked = 0
+        // A note the form shows before anything is sent (the tip for the site's own mail addresses)
+        // is not a refusal.
+        var before = ""
         var last: State?
         while now() < deadline {
             if Task.isCancelled { return Outcome(account: "", reason: "stopped") }
@@ -242,6 +245,7 @@ public enum KpageSignIn {
                     return Outcome(account: "", reason: "the site asked for the account's password, and none is saved")
                 }
                 _ = try? await page.evaluateJSON(fillFormScript(user: user, password: password))
+                before = state.error
                 filled = true
                 typed = true
                 submitted = now()
@@ -271,7 +275,7 @@ public enum KpageSignIn {
             if state.captcha {
                 return Outcome(account: "", reason: "the site asked for a captcha, which only you can answer (sign in in the Browser tab)")
             }
-            if !state.error.isEmpty && state.form {
+            if !state.error.isEmpty && state.form && state.error != before {
                 return Outcome(account: "", reason: "the site did not accept the account: \(state.error)")
             }
         }
