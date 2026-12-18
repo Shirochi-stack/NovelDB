@@ -239,9 +239,9 @@ public struct KpageAdapter: SourceAdapter {
             }
             return .content(ChapterContent(ref: ref, html: built.html, images: built.images))
 
-        case .text(let baseURL, let secureURLs):
+        case .text(let baseURL, let secureURLs, let keys):
             var chunks: [Data] = []
-            for secure in secureURLs {
+            for (position, secure) in secureURLs.enumerated() {
                 guard let chunkURL = URL(string: baseURL + secure) else { continue }
                 do {
                     let chunk = try await context.http.get(chunkURL, headers: [
@@ -249,8 +249,11 @@ public struct KpageAdapter: SourceAdapter {
                         "Referer": KpageHosts.site + "/",
                     ])
                     let contentType = chunk.headers.first { $0.key.lowercased() == "content-type" }?.value ?? ""
-                    guard (200..<300).contains(chunk.status), contentType.lowercased().contains("json") else { continue }
-                    chunks.append(chunk.body)
+                    guard (200..<300).contains(chunk.status) else { continue }
+                    let key = position < keys.count ? keys[position] : ""
+                    guard let decoded = KpageParsing.decodeChunk(chunk.body, contentType: contentType, key: key)
+                    else { continue }
+                    chunks.append(decoded)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {

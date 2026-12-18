@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NpiaCore
 import SwiftSoup
@@ -35,7 +36,8 @@ enum KpageViewerOutcome: Equatable {
     case locked(reason: String)
     case unavailable(reason: String)
     case images([KpageImageFile])
-    case text(baseURL: String, secureURLs: [String])
+    /// `keys` holds each file's AES key (base64url), "" where a file is plain JSON.
+    case text(baseURL: String, secureURLs: [String], keys: [String] = [])
 }
 
 struct KpageParagraph {
@@ -351,12 +353,38 @@ enum KpageParsing {
         }
 
         var urls: [String] = []
+        var keys: [String] = []
         for entry in contents {
             guard let map = entry as? [String: Any] else { continue }
             let secure = KpageJSON.string(map["secureUrl"] ?? map["secure_url"])
-            if !secure.isEmpty { urls.append(secure) }
+            if !secure.isEmpty {
+                urls.append(secure)
+                keys.append(KpageJSON.string(map["key"]))
+            }
         }
-        return .text(baseURL: baseURL, secureURLs: urls)
+        return .text(baseURL: baseURL, secureURLs: urls, keys: keys)
+    }
+
+    /// A text file of an episode as JSON bytes. Since December 2026 the files are AES-GCM
+    /// encrypted (served as octet-stream): `key` is the AES key in base64url, the file starts
+    /// with the 12-byte IV, and the rest is the ciphertext with its 16-byte tag. A plain JSON
+    /// file is returned as it is. Nil when the file can be neither.
+    public static func decodeChunk(_ body: Data, contentType: String, key: String) -> Data? {
+        if contentType.lowercased().contains("json") { return body }
+        if key.isEmpty || body.count <= 28 { return nil }
+        var b64 = key.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64 += "=" }
+        guard let raw = Data(base64Encoded: b64) else { return nil }
+        let bytes = Data(body)
+        do {
+            let box = try AES.GCM.SealedBox(
+                nonce: AES.GCM.Nonce(data: bytes.prefix(12)),
+                ciphertext: bytes.dropFirst(12).dropLast(16),
+                tag: bytes.suffix(16))
+            return try AES.GCM.open(box, using: SymmetricKey(data: raw))
+        } catch {
+            return nil
+        }
     }
 
     // MARK: Paragraph extraction

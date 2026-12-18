@@ -51,7 +51,12 @@ internal sealed class KpageViewerOutcome {
     data class Locked(val reason: String) : KpageViewerOutcome()
     data class Unavailable(val reason: String) : KpageViewerOutcome()
     data class Images(val files: List<KpageImageFile>) : KpageViewerOutcome()
-    data class Text(val baseUrl: String, val secureUrls: List<String>) : KpageViewerOutcome()
+    /** [keys] holds each file's AES key (base64url), "" where a file is plain JSON. */
+    data class Text(
+        val baseUrl: String,
+        val secureUrls: List<String>,
+        val keys: List<String> = emptyList(),
+    ) : KpageViewerOutcome()
 }
 
 internal data class KpageParagraph(
@@ -357,12 +362,39 @@ internal object KpageParsing {
         }
 
         val urls = mutableListOf<String>()
+        val keys = mutableListOf<String>()
         for (entry in contents) {
             val map = entry as? JsonObject ?: continue
             val secure = KpageJson.string(KpageJson.either(map, "secureUrl", "secure_url"))
-            if (secure.isNotEmpty()) urls += secure
+            if (secure.isNotEmpty()) {
+                urls += secure
+                keys += KpageJson.string(map["key"])
+            }
         }
-        return KpageViewerOutcome.Text(baseUrl, urls)
+        return KpageViewerOutcome.Text(baseUrl, urls, keys)
+    }
+
+    /**
+     * A text file of an episode as JSON bytes. Since December 2026 the files are AES-GCM
+     * encrypted (served as octet-stream): [key] is the AES key in base64url, the file starts
+     * with the 12-byte IV, and the rest is the ciphertext with its 16-byte tag. A plain JSON
+     * file is returned as it is. Null when the file can be neither.
+     */
+    fun decodeChunk(body: ByteArray, contentType: String, key: String): ByteArray? {
+        if (contentType.lowercase().contains("json")) return body
+        if (key.isEmpty() || body.size <= 28) return null
+        return try {
+            val raw = Base64.getUrlDecoder().decode(key.trimEnd('='))
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                javax.crypto.Cipher.DECRYPT_MODE,
+                javax.crypto.spec.SecretKeySpec(raw, "AES"),
+                javax.crypto.spec.GCMParameterSpec(128, body, 0, 12),
+            )
+            cipher.doFinal(body, 12, body.size - 12)
+        } catch (e: Exception) {
+            null
+        }
     }
 
     // Paragraph extraction

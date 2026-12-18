@@ -17438,14 +17438,32 @@ async (ids) => {
                     };
                 }
 
+                // Since December 2026 every text file is AES-GCM encrypted
+                // (served as octet-stream): the entry's "key" is the AES key in
+                // base64url, the file starts with the 12-byte IV, and the rest
+                // is the ciphertext with its tag. Decrypted, it is the same JSON
+                // as before. Unencrypted JSON files are still read as they are.
+                const keyBytes = (k) => {
+                    const s = String(k).replace(/-/g, '+').replace(/_/g, '/');
+                    const raw = atob(s + '='.repeat((4 - s.length % 4) % 4));
+                    return Uint8Array.from(raw, ch => ch.charCodeAt(0));
+                };
                 const fetches = contents.map(async (c) => {
                     const secureUrl = c.secureUrl || c.secure_url || '';
                     if (!secureUrl) return null;
                     try {
                         const r = await fetch(baseUrl + secureUrl);
+                        if (!r.ok) return null;
                         const ct = r.headers.get('content-type') || '';
-                        if (!ct.includes('json')) return null;
-                        return await r.text();
+                        if (ct.includes('json')) return await r.text();
+                        if (!c.key) return null;
+                        const buf = new Uint8Array(await r.arrayBuffer());
+                        if (buf.length <= 28) return null;
+                        const key = await crypto.subtle.importKey(
+                            'raw', keyBytes(c.key), 'AES-GCM', false, ['decrypt']);
+                        const plain = await crypto.subtle.decrypt(
+                            { name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12));
+                        return new TextDecoder('utf-8').decode(plain);
                     } catch(e) { return null; }
                 });
                 const results = (await Promise.all(fetches)).filter(r => r !== null);

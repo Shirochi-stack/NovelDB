@@ -214,7 +214,7 @@ class KpageAdapter : SourceAdapter {
 
             is KpageViewerOutcome.Text -> {
                 val chunks = mutableListOf<ByteArray>()
-                for (secure in outcome.secureUrls) {
+                for ((position, secure) in outcome.secureUrls.withIndex()) {
                     val chunkUrl = outcome.baseUrl + secure
                     try {
                         val chunk = context.http.get(
@@ -222,8 +222,9 @@ class KpageAdapter : SourceAdapter {
                             mapOf("User-Agent" to KpageHosts.USER_AGENT, "Referer" to "${KpageHosts.SITE}/"),
                         )
                         val contentType = chunk.headers.entries.firstOrNull { it.key.lowercase() == "content-type" }?.value ?: ""
-                        if (chunk.status !in 200..299 || !contentType.lowercase().contains("json")) continue
-                        chunks += chunk.body
+                        if (chunk.status !in 200..299) continue
+                        val key = outcome.keys.getOrElse(position) { "" }
+                        chunks += KpageParsing.decodeChunk(chunk.body, contentType, key) ?: continue
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

@@ -223,10 +223,30 @@ class KpageAdapterTests {
     // Viewer data
 
     @Test
+    fun encryptedChunksDecrypt() {
+        // AES-GCM: key bytes 0..15, IV bytes 100..111 at the head of the file.
+        val body = java.util.Base64.getDecoder().decode(
+            "ZGVmZ2hpamtsbW5vYUAtyrV23ZTvdzl26egRlxL4GY3zzq87hAf9/s+G1cnhoS9ZlxGbvl52dj/FI/RwZKPLRA==")
+        val plain = KpageParsing.decodeChunk(body, "application/octet-stream", "AAECAwQFBgcICQoLDA0ODw")
+        assertEquals("""{"contentInfo":{"paragraphList":[]}}""", plain?.toString(Charsets.UTF_8))
+        assertNull(KpageParsing.decodeChunk(body, "application/octet-stream", ""))
+        assertNull(KpageParsing.decodeChunk(body, "application/octet-stream", "AAAAAAAAAAAAAAAAAAAAAA"))
+        val json = utf8("{}")
+        assertEquals(json, KpageParsing.decodeChunk(json, "application/json", ""))
+    }
+
+    @Test
     fun viewerOutcomes() {
         assertEquals(
-            KpageViewerOutcome.Text("https://ats.example.test", listOf("/chunk1", "/chunk2")),
+            KpageViewerOutcome.Text("https://ats.example.test", listOf("/chunk1", "/chunk2"), listOf("", "")),
             KpageParsing.parseViewer(utf8(KPAGE_VIEWER_TEXT), 200),
+        )
+        assertEquals(
+            KpageViewerOutcome.Text("https://ats.example.test", listOf("/c1"), listOf("k1")),
+            KpageParsing.parseViewer(
+                utf8("""{"viewer_data":{"ats_server_url":"http://ats.example.test","encrypted":true,"contents_list":[{"secure_url":"/c1","key":"k1"}]}}"""),
+                200,
+            ),
         )
         assertEquals(
             KpageViewerOutcome.Locked("not_purchased"),

@@ -226,10 +226,23 @@ final class KpageAdapterTests: XCTestCase {
 
     // Viewer data
 
+    func testEncryptedChunksDecrypt() {
+        // AES-GCM: key bytes 0..15, IV bytes 100..111 at the head of the file.
+        let body = Data(base64Encoded:
+            "ZGVmZ2hpamtsbW5vYUAtyrV23ZTvdzl26egRlxL4GY3zzq87hAf9/s+G1cnhoS9ZlxGbvl52dj/FI/RwZKPLRA==")!
+        let plain = KpageParsing.decodeChunk(body, contentType: "application/octet-stream", key: "AAECAwQFBgcICQoLDA0ODw")
+        XCTAssertEqual(plain.map { String(decoding: $0, as: UTF8.self) }, #"{"contentInfo":{"paragraphList":[]}}"#)
+        XCTAssertNil(KpageParsing.decodeChunk(body, contentType: "application/octet-stream", key: ""))
+        XCTAssertNil(KpageParsing.decodeChunk(body, contentType: "application/octet-stream", key: "AAAAAAAAAAAAAAAAAAAAAA"))
+        XCTAssertEqual(
+            KpageParsing.parseViewer(Data(#"{"viewer_data":{"ats_server_url":"http://ats.example.test","encrypted":true,"contents_list":[{"secure_url":"/c1","key":"k1"}]}}"#.utf8), status: 200),
+            .text(baseURL: "https://ats.example.test", secureURLs: ["/c1"], keys: ["k1"]))
+    }
+
     func testViewerOutcomes() {
         XCTAssertEqual(
             KpageParsing.parseViewer(Data(kpageViewerText.utf8), status: 200),
-            .text(baseURL: "https://ats.example.test", secureURLs: ["/chunk1", "/chunk2"]))
+            .text(baseURL: "https://ats.example.test", secureURLs: ["/chunk1", "/chunk2"], keys: ["", ""]))
         XCTAssertEqual(
             KpageParsing.parseViewer(Data(#"{"message":"not_purchased"}"#.utf8), status: 200),
             .locked(reason: "not_purchased"))
