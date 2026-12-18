@@ -170,7 +170,7 @@ def test_a_live_account_session_signs_in_without_typing_anything(scraper):
     assert page.typed == {}
 
 
-@pytest.mark.parametrize("outcome, said", [("captcha", "captcha"), ("refused", "Wrong password"), ("stuck", "another step")])
+@pytest.mark.parametrize("outcome, said", [("captcha", "picture puzzle"), ("refused", "Wrong password"), ("stuck", "another step")])
 def test_a_sign_in_that_needs_a_person_is_reported_not_forced(scraper, outcome, said):
     scraper._page = SignInPage(scraper, outcome=outcome)
     assert said in scraper.kpage_sign_in("name@example.com", "pw")

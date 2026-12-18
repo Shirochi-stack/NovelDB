@@ -75,7 +75,9 @@ object KpageSignIn {
         out.remembered = [...document.querySelectorAll('li:has(button.btn_delete) a.wrap_profile')]
             .map((link) => (link.innerText || '').trim());
         out.others = document.querySelectorAll('a.wrap_profile').length;
-        out.captcha = [...document.querySelectorAll('iframe[src*="captcha" i], [class*="captcha" i], [id*="captcha" i]')].some(shown);
+        // The picture puzzle (a map to tap) sits in a large frame in a pop-up; the form has no frames.
+        out.captcha = [...document.querySelectorAll('iframe[src*="captcha" i], iframe[src*="kaptcha" i], iframe[title*="captcha" i], [class*="captcha" i], [class*="kaptcha" i], [id*="captcha" i], [id*="kaptcha" i]')].some(shown)
+            || [...document.querySelectorAll('iframe')].filter(shown).some((frame) => frame.offsetWidth > 150 && frame.offsetHeight > 150);
         const skip = ['hidden', 'checkbox', 'radio', 'submit', 'button', 'password', 'email'];
         const looks = (input) => /one-time-code/i.test(input.autocomplete || '')
             || /numeric|tel/i.test(input.inputMode || '') || ['tel', 'number'].includes(input.type)
@@ -269,7 +271,7 @@ object KpageSignIn {
                 }
                 continue
             }
-            if (state.captcha) return Outcome("", "the site asked for a captcha, which only you can answer (sign in in the Browser tab)")
+            if (state.captcha) return Outcome("", "the site asked a picture puzzle that only you can answer: sign in in the Browser tab")
             if (state.error.isNotEmpty() && state.form && state.error != before) return Outcome("", "the site stopped the sign-in: ${state.error}")
         }
         val where = last?.let { if (it.host == ACCOUNTS_HOST) it.path else it.host }.orEmpty()

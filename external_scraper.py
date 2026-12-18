@@ -17851,7 +17851,9 @@ async (ids) => {
         const error = all('.desc_error, [class*="error" i], [role="alertdialog"], .layer_body, .kc_layer_body').filter((element) => !element.closest('[class*="tip" i]'))
             .map((element) => (element.innerText || '').trim()).filter(Boolean)[0] || '';
         return {
-            captcha: all('iframe[src*="captcha" i], [class*="captcha" i], [id*="captcha" i]').length > 0,
+            // The picture puzzle (a map to tap) sits in a large frame in a pop-up; the form has no frames.
+            captcha: all('iframe[src*="captcha" i], iframe[src*="kaptcha" i], iframe[title*="captcha" i], [class*="captcha" i], [class*="kaptcha" i], [id*="captcha" i], [id*="kaptcha" i]').length > 0
+                || all('iframe').some((frame) => frame.offsetWidth > 150 && frame.offsetHeight > 150),
             error: error.slice(0, 160),
             form: !!document.querySelector('input[name="loginId"]'),
             path: location.pathname,
@@ -18043,7 +18045,8 @@ async (ids) => {
                     continue
                 state = page.evaluate(self._KPAGE_SIGN_IN_STATE_JS) or {}
                 if state.get('captcha'):
-                    return 'the site asked for a captcha, which only you can answer'
+                    return ('the site asked a picture puzzle that only you can answer: sign this profile in '
+                            'with Enter Browser')
                 if state.get('error') and state.get('form') and state['error'] != before:
                     return f"the site stopped the sign-in: {state['error']}"
             except Exception as e:
