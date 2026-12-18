@@ -1,4 +1,4 @@
-﻿"""Single source of truth for NovelDB build/version names."""
+"""Single source of truth for NovelDB build/version names."""
 
 VERSION_NUMBER = 139
 VERSION = str(VERSION_NUMBER)
