@@ -447,4 +447,9 @@ def test_the_kpage_login_page_signs_every_profile_in(tmp_path, monkeypatch, qtbo
     log_in.click()
     qtbot.waitUntil(lambda: "2 of 2" in summary.text())
     assert asked == [1, 3] and table.topLevelItem(0).text(2) == "Signed in."
+    # A double-click (or the right-click menu) signs in just that profile again.
+    asked.clear()
+    table.itemDoubleClicked.emit(table.topLevelItem(1), 0)
+    qtbot.waitUntil(lambda: "1 of 1" in summary.text())
+    assert asked == [3] and table.topLevelItem(0).text(2) == "Signed in."  # the others keep their status
     context._save_timer.stop()

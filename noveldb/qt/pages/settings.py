@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -1354,6 +1355,9 @@ def kpage_form(context: AppContext) -> Form:
     table.setHeaderLabels(["Profile", "Account", "Status"])
     table.setRootIsDecorated(False)
     table.setMinimumHeight(160)
+    table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+    table.setContextMenuPolicy(Qt.CustomContextMenu)
+    table.setToolTip("Right-click a profile (or several) to sign just those in again")
     log_in = QPushButton("🔑 Log in")
     log_in.setProperty("primary", True)
     log_in.setToolTip("Sign every profile with an account in to kpage, off-screen")
@@ -1364,6 +1368,7 @@ def kpage_form(context: AppContext) -> Form:
     f.add(summary)
     signals = KpageSignIns(f)
     status: dict = {}
+    running = [False]
 
     def profiles() -> dict:
         """{profile: account} of the profiles that have one to sign in with: saved here, or last seen."""
@@ -1378,7 +1383,7 @@ def kpage_form(context: AppContext) -> Form:
             table.addTopLevelItem(QTreeWidgetItem([f"#{number}", account, status.get(number, "")]))
         for column in range(3):
             table.resizeColumnToContents(column)
-        log_in.setEnabled(bool(found) and context.browser is not None)
+        log_in.setEnabled(bool(found) and context.browser is not None and not running[0])
         if not found:
             summary.setText("No profile has an account yet: save one above, or sign in once with Enter Browser.")
         elif not summary.text() or summary.text().startswith("No profile"):
@@ -1389,6 +1394,7 @@ def kpage_form(context: AppContext) -> Form:
         show()
 
     def finished(results) -> None:
+        running[0] = False
         log_in.setEnabled(True)
         if isinstance(results, dict):
             done = sum(1 for reason in results.values() if not reason)
@@ -1397,12 +1403,15 @@ def kpage_form(context: AppContext) -> Form:
             summary.setText(f"Log in stopped: {results}")
         show()
 
-    def start() -> None:
-        numbers = list(profiles())
-        if not numbers or context.browser is None:
+    def start(only=None) -> None:
+        """Signs in every profile in the list, or only the profiles `only` names."""
+        numbers = [n for n in profiles() if only is None or n in only]
+        if not numbers or context.browser is None or running[0]:
             return
+        running[0] = True
         log_in.setEnabled(False)
-        status.clear()
+        if only is None:
+            status.clear()
         for number in numbers:
             status[number] = "Waiting..."
         summary.setText("Signing in, one profile after another...")
@@ -1423,7 +1432,27 @@ def kpage_form(context: AppContext) -> Form:
         changed.clicked.connect(lambda: QTimer.singleShot(0, show))
     signals.progressed.connect(progressed, Qt.QueuedConnection)
     signals.finished.connect(finished, Qt.QueuedConnection)
-    log_in.clicked.connect(start)
+    def chosen() -> list:
+        return [int(item.text(0).lstrip("#")) for item in table.selectedItems()]
+
+    def menu(position) -> None:
+        item = table.itemAt(position)
+        if item is not None and not item.isSelected():
+            table.clearSelection()
+            item.setSelected(True)
+        numbers = chosen()
+        if not numbers:
+            return
+        pop = QMenu(table)
+        label = f"Log in profile #{numbers[0]} again" if len(numbers) == 1 else f"Log in these {len(numbers)} profiles again"
+        again = pop.addAction("🔑 " + label)
+        again.setEnabled(context.browser is not None and not running[0])
+        again.triggered.connect(lambda: start(set(numbers)))
+        pop.exec(table.viewport().mapToGlobal(position))
+
+    table.customContextMenuRequested.connect(menu)
+    table.itemDoubleClicked.connect(lambda item, _column: start({int(item.text(0).lstrip("#"))}))
+    log_in.clicked.connect(lambda: start())
     f._refreshers.append(show)
     f.finish()
     return f
