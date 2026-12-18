@@ -1,0 +1,94 @@
+name: Publish ND140
+
+# Publish the prepared draft after the existing build runs attach fresh assets.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-nd140.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publish-nd140
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      TAG: v140
+    steps:
+      - name: Verify builds and publish draft
+        run: |
+          set -euo pipefail
+          gh_retry() {
+            local attempt output
+            for attempt in {1..5}; do
+              if output=$(gh "$@" 2>&1); then
+                printf '%s\n' "$output"
+                return 0
+              fi
+              echo "GitHub API attempt $attempt failed: $output" >&2
+              sleep 10
+            done
+            return 1
+          }
+
+          expected=(
+            NovelDB-universal.apk NovelDB-unsigned.ipa update-android.json update-ios.json
+            NovelDB140-windows-x86_64.exe NovelDB140-windows-x86_64.zip
+            NovelDB140_Lite-windows-x86_64.exe NovelDB140_TurboLite-windows-x86_64.exe
+            NovelDB140-linux-x86_64.AppImage NovelDB140_Lite-linux-x86_64.AppImage NovelDB140_TurboLite-linux-x86_64.AppImage
+            NovelDB140-macos-arm64.dmg NovelDB140-macos-x86_64.dmg
+            NovelDB140_Lite-macos-arm64.dmg NovelDB140_Lite-macos-x86_64.dmg
+            NovelDB140_TurboLite-macos-arm64.dmg NovelDB140_TurboLite-macos-x86_64.dmg
+            SHA256SUMS-windows.txt SHA256SUMS-linux.txt SHA256SUMS-macos.txt
+            update-windows.json update-linux.json update-macos.json
+          )
+          cutoff='2026-12-18T22:40:00Z'
+          for attempt in $(seq 1 300); do
+            release=$(gh_retry release view "$TAG" --repo "$REPO" --json isDraft,targetCommitish --jq '[.isDraft,.targetCommitish] | @tsv')
+            IFS=$'\t' read -r draft target <<< "$release"
+            if [ "$draft" = false ]; then
+              echo "ND140 is already published."
+              exit 0
+            fi
+            if [ "$target" != 43b59e1ac3fef3ee619f1ab02cc550498d9ebbce ]; then
+              echo "::error::Release target changed to $target."
+              exit 1
+            fi
+
+            mac=$(gh_retry run view 50403564167 --repo "$REPO" --json conclusion --jq .conclusion)
+            mobile=$(gh_retry run view 50404201672 --repo "$REPO" --json conclusion --jq .conclusion)
+            for result in "$mac" "$mobile"; do
+              if [ -n "$result" ] && [ "$result" != success ] && [ "$result" != null ]; then
+                echo "::error::A release build ended with $result."
+                exit 1
+              fi
+            done
+            if [ "$mac" = success ] && [ "$mobile" = success ]; then
+              assets=$(gh_retry release view "$TAG" --repo "$REPO" --json assets \
+                --jq ".assets[] | select(.size > 0 and .updatedAt > \"$cutoff\") | .name")
+              missing=()
+              for name in "${expected[@]}"; do
+                if ! grep -Fxq "$name" <<< "$assets"; then missing+=("$name"); fi
+              done
+              if [ "${#missing[@]}" = 0 ]; then
+                gh_retry release edit "$TAG" --repo "$REPO" --draft=false --latest
+                echo "Published ND140 with ${#expected[@]} verified assets."
+                exit 0
+              fi
+              echo "Waiting on ${#missing[@]} fresh assets: ${missing[*]}"
+            else
+              echo "Waiting on release builds: macOS=${mac:-pending}, mobile=${mobile:-pending}"
+            fi
+            sleep 60
+          done
+          echo '::error::Release remained a draft after five hours.'
+          exit 1
