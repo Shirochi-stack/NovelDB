@@ -5772,6 +5772,7 @@ class ExternalScraper(SiteEnginesMixin):
 
     def cleanup(self):
         """Release browser resources."""
+        self.close_bkr_reader()
         self.kpage_release_profiles()
         self._fnp_close_browser()
         self._ntk_clear_webtoon_pages()
@@ -17846,14 +17847,17 @@ async (ids) => {
     # What stops a sign-in on the account page: a check only a person can pass, or a refusal.
     _KPAGE_SIGN_IN_STATE_JS = r"""
     () => {
-        const shown = (element) => !!element && element.getClientRects().length > 0;
+        const shown = (element) => !!element && element.getClientRects().length > 0
+            && getComputedStyle(element).visibility !== 'hidden';
         const all = (selector) => [...document.querySelectorAll(selector)].filter(shown);
         const error = all('.desc_error, [class*="error" i], [role="alertdialog"], .layer_body, .kc_layer_body').filter((element) => !element.closest('[class*="tip" i]'))
             .map((element) => (element.innerText || '').trim()).filter(Boolean)[0] || '';
         return {
             // The picture puzzle (a map to tap) sits in a large frame in a pop-up; the form has no frames.
             captcha: all('iframe[src*="captcha" i], iframe[src*="kaptcha" i], iframe[title*="captcha" i], [class*="captcha" i], [class*="kaptcha" i], [id*="captcha" i], [id*="kaptcha" i]').length > 0
-                || all('iframe').some((frame) => frame.offsetWidth > 150 && frame.offsetHeight > 150),
+                || all('iframe').some((frame) => frame.offsetWidth > 150 && frame.offsetHeight > 150
+                    && (frame.closest('[role="dialog"], .layer_body, .kc_layer_body')
+                        || /answer the following question/i.test(document.body.innerText))),
             error: error.slice(0, 160),
             form: !!document.querySelector('input[name="loginId"]'),
             path: location.pathname,
@@ -17895,6 +17899,52 @@ async (ids) => {
     # them to approve the sign-in on their phone and returns at once. Called on the browser
     # worker thread. Without one, a verification step ends the sign-in with its reason.
     kpage_verifier = None
+    show_verification = None
+
+    def _manual_verification(self, page, title, pending, allowed):
+        """Mirror the same tab while a person completes a check. Never persist frames."""
+        from queue import Queue, Empty
+        from threading import Event
+
+        if not self.show_verification:
+            return False
+        frames, actions, closed = Queue(1), Queue(), Event()
+        opened = False
+        deadline = time.monotonic() + 180
+        try:
+            while not self._stop_requested and not closed.is_set() and time.monotonic() < deadline:
+                if not allowed(page.url):
+                    return True  # let the caller validate the new page
+                try:
+                    if not pending():
+                        return True
+                    if frames.empty():
+                        frame = page.screenshot(scale='css', timeout=3000)
+                        if not allowed(page.url):
+                            return True
+                        frames.put_nowait(frame)
+                        if not opened:
+                            self.show_verification(title, frames, actions, closed)
+                            opened = True
+                    try:
+                        kind, x, y = actions.get_nowait()
+                    except Empty:
+                        pass
+                    else:
+                        if closed.is_set() or not allowed(page.url) or not pending():
+                            continue
+                        if kind == 'scroll':
+                            page.mouse.wheel(x, y)
+                        elif kind == 'click':
+                            width, height = page.evaluate('() => [innerWidth, innerHeight]')
+                            page.mouse.click(x * width, y * height)
+                except Exception as exc:
+                    if 'navigation' not in str(exc).lower() and 'context was destroyed' not in str(exc).lower():
+                        raise
+                page.wait_for_timeout(200)
+            return False
+        finally:
+            closed.set()
 
     def _kpage_enter_code(self, page, step, code):
         """Type `code` into the verification step's box(es) and send it."""
@@ -17923,8 +17973,7 @@ async (ids) => {
         Returns "" once the site shows the profile as signed in, else a short reason. Only the
         site's own sign-in pages are used, with "stay signed in" ticked. A verification step goes
         to `kpage_verifier`: the person types the code the site sent, or approves the sign-in on
-        their phone. A captcha is never answered here: it is reported, and Enter Browser is where
-        to finish it.
+        their phone. Picture puzzles stay in this tab for the person to answer.
         """
         page = self._page
         if page is None:
@@ -17936,10 +17985,6 @@ async (ids) => {
                 return urllib.parse.urlparse(page.url or '').hostname or ''
             except Exception:
                 return ''
-
-        def signed_in():
-            return bool(self.kpage_account(fresh=True)) or (
-                host().startswith('page.') and not self._kpage_signed_out and typed)
 
         typed = False  # something was sent to the sign-in page (an account chosen, the form filled in)
         picked = filled = False
@@ -17964,12 +18009,12 @@ async (ids) => {
             try:
                 page.wait_for_timeout(500)
                 current = host()
-                if current.startswith('page.') and current.endswith(domain):
+                if current == f'page.{domain}':
                     page.wait_for_timeout(800)
-                    if signed_in():
+                    if self.kpage_account(fresh=True):
                         return ''
                     continue
-                if current != f'accounts.{domain}':
+                if not page.url.startswith(f'https://accounts.{domain}/'):
                     continue
                 if not picked and urllib.parse.urlparse(page.url or '').path.startswith('/login/simple'):
                     # The accounts this browser remembers: choosing one signs in with nothing
@@ -18045,6 +18090,16 @@ async (ids) => {
                     continue
                 state = page.evaluate(self._KPAGE_SIGN_IN_STATE_JS) or {}
                 if state.get('captcha'):
+                    if self.show_verification:
+                        title = f'kpage verification — profile #{ExternalScraper.browser_profile}'
+                        if not self._manual_verification(
+                                page, title,
+                                lambda: (page.evaluate(self._KPAGE_SIGN_IN_STATE_JS) or {}).get('captcha'),
+                                lambda url: url.startswith(f'https://accounts.{domain}/')):
+                            return 'verification cancelled or timed out'
+                        submitted = time.monotonic()
+                        deadline = submitted + wait
+                        continue
                     return ('the site asked a picture puzzle that only you can answer: sign this profile in '
                             'with Enter Browser')
                 if state.get('error') and state.get('form') and state['error'] != before:
@@ -23689,9 +23744,161 @@ async (items) => {
     # ("checking whether you are an automated program"; "the text appears shortly").
     _BKR_BOT_CHECK = r"""() => !!document.body &&
         /자동\s*수집\s*프로그램인지\s*확인/.test(document.body.innerText || '')"""
+    _BKR_VERIFICATION = r"""() => {
+        const text = (document.body?.innerText || '').replace(/\s+/g, ' ');
+        if (/too many verifications in a short time|짧은 시간에 확인이 너무 많이 반복/i.test(text))
+            return 'limited';
+        const visible = selector => [...document.querySelectorAll(selector)].some(el =>
+            el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+        if (/잠시 후 새 그림을 눌러 주십시오/.test(text)) return 'refresh';
+        if (visible('[data-bk-puzzle], button[aria-label^="조각 밀기"]') ||
+            /조각을\s*오른쪽으로\s*끌어서\s*맞추세요/.test(text)) return 'slider';
+        return '';
+    }"""
+    _BKR_LIMIT_MESSAGE = "The reader temporarily limited verification. Try again in one hour."
+    _BKR_KEYBOARD_HELP = r"""() => {
+        const handle = [...document.querySelectorAll('button[aria-label^="조각 밀기"]')]
+            .find(el => !el.disabled && el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+        const id = 'nd-bkr-keyboard-help';
+        let help = document.getElementById(id);
+        if (!handle) {
+            help?.remove();
+            return false;
+        }
+        if (help?.sliderHandle === handle) return true;
+        help?.remove();
+        const root = handle.closest('[data-bk-puzzle]') || handle.parentElement;
+        help = document.createElement('section');
+        help.sliderHandle = handle;
+        help.id = id;
+        help.lang = 'en';
+        help.setAttribute('aria-label', 'Manual slider controls');
+        help.style.cssText = 'background:#152238;color:white;padding:12px;font:1rem/1.5 sans-serif;' +
+            'max-width:32rem;margin:12px auto;text-align:left';
+        const instructions = document.createElement('div');
+        instructions.id = id + '-instructions';
+        instructions.textContent = 'Click the bar to choose a position. Use Left or Right Arrow to move, ' +
+            'or Shift with an arrow for a smaller step. Press Enter on the slider to submit.';
+        help.append(instructions);
+        const bar = document.createElement('button');
+        bar.type = 'button';
+        bar.tabIndex = -1;
+        bar.textContent = 'Choose position';
+        bar.style.cssText = 'display:block;width:100%;min-height:52px;background:#dbeafe;color:#10213a;' +
+            'cursor:crosshair;font:inherit;border:0;border-radius:6px;margin:10px 0;direction:ltr';
+        help.append(bar);
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
+        help.append(row);
+        const move = delta => {
+            if (!handle.isConnected || handle.disabled) return;
+            handle.focus({preventScroll:true});
+            const key = delta < 0 ? 'ArrowLeft' : 'ArrowRight';
+            for (let remaining = Math.abs(delta); remaining > 0;) {
+                const fine = remaining < 4;
+                const event = new KeyboardEvent('keydown', {
+                    key, code:key, shiftKey:fine, bubbles:true, cancelable:true
+                });
+                if (handle.dispatchEvent(event)) break;
+                remaining -= fine ? 1 : 4;
+            }
+        };
+        bar.addEventListener('click', event => {
+            if (!event.isTrusted || !event.detail) return;
+            const bounds = bar.getBoundingClientRect();
+            const track = handle.parentElement.getBoundingClientRect();
+            const thumb = handle.getBoundingClientRect();
+            const span = track.width - thumb.width;
+            if (span <= 0 || !bounds.width) return;
+            const fraction = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+            move(Math.round(fraction * span - (thumb.left - track.left)));
+        });
+        for (const step of [-4, -1, 1, 4]) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = step < 0 ? '← ' + -step : step + ' →';
+            button.setAttribute('aria-label', 'Move ' + (step < 0 ? 'left ' : 'right ') + Math.abs(step));
+            button.style.cssText = 'flex:1;min-width:56px;min-height:52px;font:inherit;' +
+                'border-radius:6px;background:white;color:#10213a;cursor:pointer';
+            button.addEventListener('click', event => {
+                if (event.isTrusted) move(step);
+            });
+            row.append(button);
+        }
+        root.after(help);
+        const descriptions = new Set((handle.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
+        descriptions.add(id + '-instructions');
+        handle.setAttribute('aria-describedby', [...descriptions].join(' '));
+        if (document.activeElement === document.body || document.activeElement === handle) {
+            handle.scrollIntoView({block: 'center', inline: 'nearest'});
+            handle.focus({preventScroll: true});
+        }
+        return true;
+    }"""
+    _BKR_SLIDER_MESSAGE = "The reader requires a slider puzzle. Download stopped before saving an empty chapter."
+    _BKR_CHECK_LABEL = re.compile(
+        r'사람인지|사람임을|로봇이\s*아닙니다|verify (?:that )?you(?: are|.re) human|not a robot', re.I)
+
+    @staticmethod
+    def _bkr_empty_box(image):
+        """Check the outline and empty interior of the standard light checkbox."""
+        # A fractional origin expands Chrome's screenshot by one pixel.
+        if image.width not in (300, 301) or image.height not in (65, 66):
+            return False
+        gray = image.convert('L')
+        edges = [(9, 33), (32, 33), (21, 21), (21, 44)]
+        # Fractional desktop scaling softens the right and bottom borders.
+        return (all(gray.getpixel(point) < 150 for point in edges)
+                and gray.crop((12, 24, 30, 42)).getextrema()[0] > 225)
+
+    def _bkr_click_check(self, page):
+        """Only act on a single visible verification checkbox while the reader is waiting."""
+        candidates = []
+        widget = None
+        for frame in page.frames:
+            try:
+                if urllib.parse.urlsplit(frame.url).hostname == '\u0063\u0068\u0061\u006c\u006c\u0065\u006e\u0067\u0065\u0073\u002e\u0063\u006c\u006f\u0075\u0064\u0066\u006c\u0061\u0072\u0065\u002e\u0063\u006f\u006d':
+                    widget = frame
+                elif not self._is_bkr(frame.url):
+                    continue
+                boxes = frame.get_by_role('checkbox', name=self._BKR_CHECK_LABEL)
+                for box in boxes.all():
+                    if box.is_visible() and box.is_enabled() and not box.is_checked(timeout=500):
+                        candidates.append(box)
+            except Exception:
+                continue  # the widget may have reloaded
+        if self._stop_requested:
+            return False
+        if not candidates and widget:
+            # The embedded widget sometimes paints the checkbox without exposing a role.
+            try:
+                from io import BytesIO
+                from PIL import Image
+
+                element = widget.frame_element()
+                rect = element.bounding_box()
+                if not rect or (round(rect['width']), round(rect['height'])) != (300, 65):
+                    return False
+                with Image.open(BytesIO(element.screenshot(scale='css', timeout=1200))) as image:
+                    if not self._bkr_empty_box(image):
+                        return False
+                if self._stop_requested or not page.evaluate(self._BKR_BOT_CHECK):
+                    return False
+                element.click(position={'x': 21, 'y': 33}, timeout=1200)
+                return True
+            except Exception:
+                return False
+        if len(candidates) != 1:
+            return False
+        try:
+            candidates[0].check(timeout=1500)
+        except Exception:
+            # A successful click can immediately remove the widget. Do not click again.
+            pass
+        return True
+
     _BKR_BOT_CHECK_MESSAGE = (
-        "The site now shows chapter text only after its bot check, which the downloader does not "
-        "pass. The book's details and episode list still load; its chapters can't be downloaded.")
+        "The site's verification check blocked the chapter. Download stopped to avoid retrying every episode.")
 
     @staticmethod
     def _bkr_valid_prose(text):
@@ -23890,6 +24097,68 @@ async (items) => {
             changed = True
         return route.fallback(headers=headers) if changed else route.fallback()
 
+    _bkr_window = None
+
+    def close_bkr_reader(self):
+        window, self._bkr_window = self._bkr_window, None
+        if window:
+            try:
+                window.close()
+            except Exception as exc:
+                self.log(f'[BKR] Could not close the reader: {exc}')
+
+    def _bkr_wait_for_user(self, target, episode, name):
+        window = self._bkr_window
+        if not window or window.page is not target:
+            self.abort_reason = self._BKR_SLIDER_MESSAGE
+            return False
+        self.log('[BKR] Solve the puzzle in Chrome. The download resumes automatically. '
+                 'Close the tab to cancel.')
+        try:
+            window.set_visible(True)
+            deadline = time.monotonic() + 300
+            refresh_notice = False
+            while not self._stop_requested and time.monotonic() < deadline:
+                if target.is_closed():
+                    self.abort_reason = 'Reader verification cancelled.'
+                    return False
+                if urllib.parse.urldefrag(target.url).url != episode:
+                    self.abort_reason = 'The reader left the selected episode during verification.'
+                    return False
+                try:
+                    state = target.evaluate(self._BKR_VERIFICATION)
+                    if state == 'limited':
+                        self.abort_reason = self._BKR_LIMIT_MESSAGE
+                        return False
+                    if state == 'slider':
+                        target.evaluate(self._BKR_KEYBOARD_HELP)
+                    else:
+                        target.evaluate("() => document.getElementById('nd-bkr-keyboard-help')?.remove()")
+                    if state == 'refresh' and not refresh_notice:
+                        self.log('[BKR] When the reader allows it, click 새 그림 (New picture) in Chrome.')
+                        refresh_notice = True
+                    # The widget can disappear briefly between pictures. Keep the same
+                    # window open until the reader has actually delivered chapter text.
+                    if not state and not target.evaluate(self._BKR_BOT_CHECK):
+                        if self._bkr_build_chapter(name, target.evaluate(self._BKR_READ) or []):
+                            return True
+                    target.wait_for_timeout(400)
+                except Exception as exc:
+                    if 'context was destroyed' in str(exc).lower():
+                        continue
+                    raise
+            self.abort_reason = 'Download stopped.' if self._stop_requested else 'Reader verification timed out.'
+        except Exception as exc:
+            self.abort_reason = ('Reader verification cancelled.' if target.is_closed()
+                                 else f'Could not complete reader verification: {exc}')
+        finally:
+            if not target.is_closed():
+                try:
+                    window.set_visible(False)
+                except Exception:
+                    self.close_bkr_reader()
+        return False
+
     @timed_chapter
     def _bkr_parse_chapter(self, url, name, page=None):
         if not self._is_bkr(url):
@@ -23899,6 +24168,16 @@ async (items) => {
             return {'chapterName': name, '_locked': True}
         if self.abort_reason:
             return None
+        if page is None and self._playwright:
+            if self._bkr_window is None:
+                from noveldb.core.external.reader_window import ReaderWindow
+                try:
+                    self._bkr_window = ReaderWindow(self)
+                except Exception as exc:
+                    self.abort_reason = f'Could not open the BKR reader: {exc}'
+                    self.log(self.abort_reason)
+                    return None
+            page = self._bkr_window.page
         # A successful document load can still leave a failed body request.
         # Retry this episode before the batch advances to the next one.
         failures = getattr(self, '_bkr_failures', 0)
@@ -23937,28 +24216,30 @@ async (items) => {
         if listener:
             target.on('response', listener)
         try:
-            # The bundled headless shell advertises HeadlessChrome in client
-            # hints even when the profile already has a normal User-Agent.
-            # Set both consistently for this tab before the document loads.
-            try:
-                ua = target.evaluate('navigator.userAgent')
-                session = target.context.new_cdp_session(target)
+            # Installed Chrome uses its own settings. Only the legacy headless tab needs overrides.
+            if not self._bkr_window or self._bkr_window.page is not target:
+                # The bundled headless shell advertises HeadlessChrome in client
+                # hints even when the profile already has a normal User-Agent.
+                # Set both consistently for this tab before the document loads.
                 try:
-                    hints = target.evaluate(self._BKR_HINTS)
-                except Exception:
-                    hints = None
-                session.send('Network.setUserAgentOverride', self._bkr_identity(ua, hints))
-            except Exception as exc:
-                if session is not None:
+                    ua = target.evaluate('navigator.userAgent')
+                    session = target.context.new_cdp_session(target)
                     try:
-                        session.detach()
+                        hints = target.evaluate(self._BKR_HINTS)
                     except Exception:
-                        pass
-                    session = None
-                self.log(f'[BKR] Browser identity fallback: {exc}')
-            if session is None and hasattr(target, 'route') and hasattr(target, 'unroute'):
-                target.route(pattern, handler)
-                routed = True
+                        hints = None
+                    session.send('Network.setUserAgentOverride', self._bkr_identity(ua, hints))
+                except Exception as exc:
+                    if session is not None:
+                        try:
+                            session.detach()
+                        except Exception:
+                            pass
+                        session = None
+                    self.log(f'[BKR] Browser identity fallback: {exc}')
+                if session is None and hasattr(target, 'route') and hasattr(target, 'unroute'):
+                    target.route(pattern, handler)
+                    routed = True
             response = target.goto(url, wait_until='domcontentloaded', timeout=_page_ms(30000))
             if response and not response.ok:
                 if not listener and response.status == 429:
@@ -23970,30 +24251,62 @@ async (items) => {
                     urllib.parse.unquote(urllib.parse.urlsplit(url).path).rstrip('/')):
                 self.log(f'[BKR] {name}: redirected away from the episode.')
                 return None
+            episode = urllib.parse.urldefrag(target.url).url
+
+            def same_episode(current):
+                return urllib.parse.urldefrag(current).url == episode
+
             previous = None
-            for _ in range(32):
+            attempted = False
+            remaining = 32
+            while remaining:
+                remaining -= 1
                 if self._stop_requested:
                     return None
+                if not same_episode(target.url):
+                    self.abort_reason = 'The reader left the selected episode during verification.'
+                    return None
+                verification = target.evaluate(self._BKR_VERIFICATION)
+                if verification == 'limited':
+                    self.abort_reason = self._BKR_LIMIT_MESSAGE
+                    self.log(f'[BKR] {name}: {self.abort_reason}')
+                    return None
+                if verification:
+                    if not self._bkr_wait_for_user(target, episode, name):
+                        self.log(f'[BKR] {name}: {self.abort_reason}')
+                        return None
+                    previous = None
+                    remaining = 32
+                    continue
                 parts = target.evaluate(self._BKR_READ)
-                if parts and parts == previous:
+                blocked = target.evaluate(self._BKR_BOT_CHECK)
+                if blocked:
+                    if not attempted and remaining % 3 == 0 and self._bkr_click_check(target):
+                        attempted = True
+                        remaining = 32
+                elif parts and parts == previous:
                     chapter = self._bkr_build_chapter(name, parts)
                     if chapter:
                         return chapter
-                previous = parts
+                previous = None if blocked else parts
                 target.wait_for_timeout(300)
-            if not previous and target.evaluate(self._BKR_BOT_CHECK):
-                # The site holds the text behind its bot check (Turnstile, puzzles). The
-                # downloader does not get past it: stop instead of retrying every episode.
+            if attempted or target.evaluate(self._BKR_BOT_CHECK):
                 self.abort_reason = self._BKR_BOT_CHECK_MESSAGE
                 self.log(f'[BKR] {name}: {self.abort_reason}')
                 return None
             reason = 'unreadable reader text' if any(p.get('text') for p in previous or []) else 'empty reader'
             self.log(f'[BKR] {name}: {reason} after waiting for the chapter.')
         except Exception as exc:
+            if self._bkr_window and target.is_closed():
+                self.abort_reason = 'Reader verification cancelled.'
             self.log(f'[BKR] {name}: {exc}')
         finally:
-            if listener:
-                target.remove_listener('response', listener)
+            if listener and not target.is_closed():
+                try:
+                    target.remove_listener('response', listener)
+                except Exception:
+                    if not self._stop_requested and not target.is_closed():
+                        raise
             if session is not None:
                 try:
                     session.detach()
@@ -24446,7 +24759,7 @@ async (items) => {
 
         if self._book_data and self._book_data.get('_bkr'):
             result = self._bkr_parse_chapter(
-                chapter_info['url'], chapter_info.get('fullName') or chapter_info.get('name', ''), page)
+                chapter_info['url'], chapter_info.get('fullName') or chapter_info.get('name', ''), None)
             if not self._stop_requested:
                 self._sleep_interval(interval, interval_max)
             return result

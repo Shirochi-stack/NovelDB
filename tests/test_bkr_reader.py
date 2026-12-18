@@ -214,3 +214,231 @@ def test_bkr_mobile_recovers_stalled_list_and_reader(platform):
         assert PROSE.strip() in data["contentText"]
         assert page.evaluate("delays.includes(7000) && delays.includes(3000)")
         browser.close()
+
+
+@pytest.mark.parametrize("label", ["사람인지 확인합니다", "Verify you are human", "Newsletter"])
+def test_bkr_background_check_uses_original_episode(monkeypatch, label):
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 800, "height": 600})
+        reader = ExternalScraper()
+        monkeypatch.setattr(reader, "_bkr_wait", lambda *args: True)
+        monkeypatch.setattr(page, "wait_for_timeout", lambda ms: None)
+        loads = []
+
+        def respond(route):
+            loads.append(route.request.url)
+            route.fulfill(content_type="text/html; charset=utf-8", body=(
+                f'<main>자동 수집 프로그램인지 확인<input type="checkbox" aria-label="{label}" '
+                'style="position:fixed;left:380px;top:280px;width:40px;height:40px" '
+                'onclick="document.querySelector(\'main\').remove();'
+                'document.querySelector(\'article\').className=\'novel-reader\'"></main>'
+                f'<article><p>{PROSE}</p></article>'))
+
+        reader.show_verification = lambda *args: pytest.fail("BKR must stay off-screen")
+        page.route("**/*", respond)
+        result = reader._bkr_parse_chapter(URL + "/1-ep-1", "1", page)
+        if label == "Newsletter":
+            assert not page.get_by_role("checkbox").is_checked()
+            assert result is None and reader.abort_reason
+        else:
+            assert result["contentText"] == PROSE.strip() and not reader.abort_reason
+        assert len(loads) == 1
+        browser.close()
+
+
+def test_bkr_checkbox_appearance():
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (300, 65), "white")
+    assert not ExternalScraper._bkr_empty_box(image)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((9, 21, 32, 44), outline="black", width=2)
+    assert ExternalScraper._bkr_empty_box(image)
+    draw.rectangle((9, 21, 32, 44), outline=(137, 137, 137))
+    assert ExternalScraper._bkr_empty_box(image)
+    assert ExternalScraper._bkr_empty_box(image.crop((0, 0, 301, 66)))
+    draw.line((14, 30, 25, 38), fill="black", width=2)
+    assert not ExternalScraper._bkr_empty_box(image)
+
+
+def test_bkr_slider_after_checkbox_stops_without_popup(monkeypatch):
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        reader = ExternalScraper()
+        monkeypatch.setattr(reader, "_bkr_wait", lambda *args: True)
+        monkeypatch.setattr(page, "wait_for_timeout", lambda ms: None)
+        reader.show_verification = lambda *args: pytest.fail("Unexpected popup")
+        page.route("**/*", lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=(
+            '<main>자동 수집 프로그램인지 확인<input type="checkbox" aria-label="사람인지 확인하십시오" '
+            'onclick="this.after(\'조각을 오른쪽으로 끌어서 맞추세요\')"></main>')))
+        assert reader._bkr_parse_chapter(URL + "/1-ep-1", "1", page) is None
+        assert page.get_by_role("checkbox").is_checked()
+        assert reader.abort_reason == reader._BKR_SLIDER_MESSAGE
+        browser.close()
+
+
+@pytest.mark.parametrize("outcome", ["solve", "close", "stop", "navigate", "timeout"])
+def test_bkr_slider_handoff_preserves_tab_and_stops_safely(monkeypatch, outcome):
+    from types import SimpleNamespace
+
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        reader = ExternalScraper()
+        monkeypatch.setattr(reader, "_bkr_wait", lambda *args: True)
+        monkeypatch.setattr(page, "wait_for_timeout", lambda ms: None)
+        loads, visibility = [], []
+
+        def respond(route):
+            loads.append(route.request.url)
+            route.fulfill(content_type="text/html; charset=utf-8", body=(
+                '<main>자동 수집 프로그램인지 확인 조각을 오른쪽으로 끌어서 맞추세요</main>'))
+
+        def display(on):
+            visibility.append(on)
+            if not on:
+                return
+            if outcome == "solve":
+                page.set_content(f'<article class="novel-reader"><p>{PROSE}</p></article>')
+            elif outcome == "close":
+                page.close()
+            elif outcome == "stop":
+                reader.stop()
+            elif outcome == "navigate":
+                page.goto("about:blank")
+            elif outcome == "timeout":
+                from types import SimpleNamespace
+                ticks = iter([0, 301])
+                monkeypatch.setattr("external_scraper.time", SimpleNamespace(monotonic=lambda: next(ticks, 302)))
+
+        page.route("**/*", respond)
+        reader._bkr_window = SimpleNamespace(page=page, set_visible=display, close=lambda: None)
+        result = reader._bkr_parse_chapter(URL + "/1-ep-1", "1", page)
+        assert len(loads) == 1
+        assert visibility == ([True] if outcome == "close" else [True, False])
+        if outcome == "solve":
+            assert result["contentText"] == PROSE.strip() and not reader.abort_reason
+        else:
+            assert result is None and reader.abort_reason
+        reader.close_bkr_reader()
+        browser.close()
+
+
+@pytest.mark.parametrize("outcome", ["refresh", "limited", "limited_before"])
+def test_bkr_reader_verification_transitions(monkeypatch, outcome):
+    from types import SimpleNamespace
+
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        logs, visibility, loads = [], [], []
+        reader = ExternalScraper(logger=logs.append)
+        monkeypatch.setattr(reader, "_bkr_wait", lambda *args: True)
+        reader._bkr_window = SimpleNamespace(page=page, set_visible=visibility.append, close=lambda: None)
+
+        def respond(route):
+            loads.append(route.request.url)
+            body = ('Too many verifications in a short time. Please try again in 1 hour.'
+                    if outcome == 'limited_before' else '<div data-bk-puzzle>Loading</div>')
+            route.fulfill(content_type='text/html; charset=utf-8', body=body)
+
+        stages = iter([
+            '<main></main>',
+            '<button aria-label="조각 밀기">Slide</button>',
+            '<main>잠시 후 새 그림을 눌러 주십시오.</main>',
+            '<main>잠시 후 새 그림을 눌러 주십시오.</main>',
+            ('짧은 시간에 확인이 너무 많이 반복되어 잠시 이용이 제한되었습니다.'
+             if outcome == 'limited' else f'<article class="novel-reader"><p>{PROSE}</p></article>'),
+        ])
+
+        def advance(ms):
+            if ms == 400:
+                assert visibility == [True]
+                page.set_content(next(stages))
+
+        monkeypatch.setattr(page, "wait_for_timeout", advance)
+        page.route("**/*", respond)
+        result = reader._bkr_parse_chapter(URL + "/1-ep-1", "1", page)
+        assert len(loads) == 1
+        assert visibility == ([] if outcome == 'limited_before' else [True, False])
+        assert sum("New picture" in line for line in logs) == int(outcome != 'limited_before')
+        if outcome == 'refresh':
+            assert not reader.abort_reason and result['contentText'] == PROSE.strip()
+        else:
+            assert reader.abort_reason == reader._BKR_LIMIT_MESSAGE and result is None
+        reader.close_bkr_reader()
+        browser.close()
+
+
+def test_bkr_keyboard_help_preserves_user_control():
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_content("""
+            <button id="other">Other</button>
+            <section data-bk-puzzle>
+              <span id="original">Original description</span>
+              <button id="handle" aria-label="조각 밀기" aria-describedby="original">Move</button>
+            </section>
+            <script>
+              window.inputs = [];
+              for (const type of ['keydown', 'click', 'pointerdown', 'submit'])
+                document.addEventListener(type, e => inputs.push(e.type));
+            </script>""")
+        assert page.evaluate(ExternalScraper._BKR_KEYBOARD_HELP)
+        assert page.evaluate("document.activeElement.id") == "handle"
+        assert page.locator("#handle").get_attribute("aria-describedby") == "original nd-bkr-keyboard-help-instructions"
+        page.locator("#other").focus()
+        assert page.evaluate(ExternalScraper._BKR_KEYBOARD_HELP)
+        assert page.evaluate("document.activeElement.id") == "other"
+        assert page.locator("#nd-bkr-keyboard-help").count() == 1
+        assert "Shift" in page.locator("#nd-bkr-keyboard-help").inner_text()
+        assert page.evaluate("inputs") == []
+        browser.close()
+
+
+def test_bkr_user_directed_position_and_nudges():
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.set_content("""
+            <div data-bk-puzzle>
+              <div style="position:relative;width:320px;height:50px">
+                <button aria-label="조각 밀기" style="position:absolute;width:60px;left:20px">Move</button>
+              </div>
+            </div>
+            <script>
+              window.submitted = 0;
+              document.querySelector('button').onkeydown = function(e) {
+                if (e.key === 'Enter') { submitted++; return; }
+                e.preventDefault();
+                const delta = (e.shiftKey ? 1 : 4) * (e.key === 'ArrowLeft' ? -1 : 1);
+                this.style.left = parseInt(this.style.left) + delta + 'px';
+              };
+            </script>""")
+        handle = page.locator('[aria-label="조각 밀기"]')
+        def position():
+            return handle.evaluate("el => parseInt(el.style.left)")
+        assert page.evaluate(ExternalScraper._BKR_KEYBOARD_HELP)
+        assert position() == 20
+        bar = page.get_by_role("button", name="Choose position")
+        bar.click()
+        assert position() == 130
+        page.get_by_role("button", name="Move left 1").click()
+        assert position() == 129
+        page.get_by_role("button", name="Move right 4").click()
+        assert position() == 133
+        bar.click(position={"x": bar.bounding_box()["width"] / 4, "y": 15})
+        assert position() == 65
+        assert page.evaluate("submitted") == 0
+        page.keyboard.press("Enter")
+        assert page.evaluate("submitted") == 1
+        browser.close()

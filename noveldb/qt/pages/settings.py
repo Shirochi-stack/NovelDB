@@ -1255,7 +1255,7 @@ def saved_sign_in_section(f: Form, context: AppContext) -> None:
     f.add_hint(
         "Save a profile's account here and a download that finds the profile signed out signs in again "
         "by itself. The password is kept encrypted by this computer's own account protection, never as "
-        "text. A captcha still needs you, in Enter Browser."
+        "text. If a picture puzzle appears, answer it in the verification dialog."
     )
     profile = ComboBox()
     account = QLineEdit()
@@ -1343,7 +1343,7 @@ def kpage_form(context: AppContext) -> Form:
     f = Form(context, "kpage login")
     f.add_hint(
         "Each browser profile keeps its own kpage sign-in. Save the account a profile uses, then Log in "
-        "signs every profile in by itself, one after another, without opening a window. A profile signs "
+        "signs each profile in off-screen, one after another. A profile signs "
         "in the way it last did: with the account its browser remembers on kpage, else with the account "
         "saved here. When kpage sends a verification code, a box asks for it, naming the profile; when it "
         "asks you to approve the sign-in on your phone, a message says so and the app waits."

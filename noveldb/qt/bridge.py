@@ -12,8 +12,10 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 from typing import Any
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QInputDialog, QLabel,
+                               QMessageBox, QPushButton, QVBoxLayout)
 
 from noveldb.core.events import JobEvents, LogPump, Prompts
 
@@ -66,6 +68,23 @@ class PromptRequest:
     future: Future = field(default_factory=Future)
 
 
+class VerificationView(QLabel):
+    """Send user input in viewport coordinates. Playwright stays on the browser thread."""
+
+    def __init__(self, actions):
+        super().__init__()
+        self.actions = actions
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.actions.put(("click", event.position().x() / self.width(),
+                              event.position().y() / self.height()))
+
+    def wheelEvent(self, event):
+        self.actions.put(("scroll", 0, -event.angleDelta().y()))
+
+
 class QtPrompts(QObject, Prompts):
     """Questions from worker threads, answered by dialogs on the GUI thread."""
 
@@ -107,12 +126,67 @@ class QtPrompts(QObject, Prompts):
     def notify(self, title, text):
         self.requested.emit(PromptRequest("notice", {"title": title, "text": text}))  # not waited for
 
+    def show_verification(self, title, frames, actions, closed):
+        self.requested.emit(PromptRequest("verification", dict(
+            title=title, frames=frames, actions=actions, closed=closed)))
+
+    def _verification(self, parent, title, frames, actions, closed):
+        from queue import Empty
+
+        if closed.is_set():
+            return
+        dialog = QDialog(parent)
+        dialog.setWindowTitle(title)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Complete the check below. The app continues automatically."))
+        view = VerificationView(actions)
+        layout.addWidget(view, alignment=Qt.AlignCenter)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(dialog.reject)
+        layout.addWidget(cancel)
+        bounds = dialog.screen().availableGeometry().size() * 0.8
+
+        def refresh():
+            if closed.is_set():
+                dialog.accept()
+                return
+            try:
+                data = frames.get_nowait()
+            except Empty:
+                return
+            pixmap = QPixmap()
+            if not pixmap.loadFromData(data):
+                dialog.reject()
+                return
+            if pixmap.width() > bounds.width() or pixmap.height() > bounds.height():
+                pixmap = pixmap.scaled(bounds, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            view.setFixedSize(pixmap.size())
+            view.setPixmap(pixmap)
+
+        timer = QTimer(dialog)
+        timer.timeout.connect(refresh)
+        timer.start(80)
+        refresh()
+        try:
+            if not closed.is_set() and not view.pixmap().isNull():
+                dialog.exec()
+        finally:
+            closed.set()
+            timer.stop()
+            dialog.deleteLater()
+
     @Slot(object)
     def _answer(self, request: PromptRequest) -> None:
         parent = self._parent()
         a = request.args
         try:
-            if request.kind == "save":
+            if request.kind == "verification":
+                try:
+                    self._verification(parent, **a)
+                finally:
+                    a["closed"].set()
+                request.future.set_result(None)
+            elif request.kind == "save":
                 ext = (a.get("extension") or "").lstrip(".")
                 filters = f"{ext.upper()} files (*.{ext});;All files (*)" if ext else "All files (*)"
                 path, _ = QFileDialog.getSaveFileName(parent, a.get("title") or "Save", a.get("suggested") or "", filters)

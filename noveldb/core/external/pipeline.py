@@ -1413,6 +1413,8 @@ class ExternalPipelineMixin:
         except Exception as e:
             self._log(f"\u274c Download error: {e}")
         finally:
+            if self._scraper and self._book_data and self._book_data.get('_bkr'):
+                self._scraper.close_bkr_reader()
             if (self._scraper and self._book_data
                     and self._book_data.get('_floo')):
                 self._scraper.close_floo_pages()

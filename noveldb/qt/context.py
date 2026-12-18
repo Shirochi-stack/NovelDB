@@ -130,6 +130,7 @@ class AppContext(QObject):
 
         scraper = ExternalScraper(logger=logger)
         scraper.kpage_verifier = self.kpage_verify
+        scraper.show_verification = self.prompts.show_verification
         return scraper
 
     def kpage_verify(self, kind: str, profile: int, account: str, prompt: str):

@@ -467,3 +467,107 @@ def test_the_kpage_login_page_signs_every_profile_in(tmp_path, monkeypatch, qtbo
     qtbot.waitUntil(lambda: "1 of 1" in summary.text())
     assert asked == [3] and table.topLevelItem(0).text(2) == "Signed in."  # the others keep their status
     context._save_timer.stop()
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_kpage_picture_check_stays_in_profile(scraper, cancel):
+    page = scraper._page = SignInPage(scraper, "captcha")
+    page.screenshot = lambda **kwargs: b"first frame"
+    evaluate = page.evaluate
+    page.evaluate = lambda js, *args: [800, 600] if "innerWidth" in js else evaluate(js, *args)
+    clicks = []
+
+    def click(x, y):
+        clicks.append((x, y))
+        if len(clicks) == 2:
+            page.signed_in = True
+            page.url = f"https://page.{page.domain}/account/info/"
+
+    page.mouse = SimpleNamespace(click=click)
+    prompts = []
+
+    def show(title, frames, actions, closed):
+        prompts.append((title, frames.get_nowait(), closed))
+        if cancel:
+            closed.set()
+        else:
+            actions.put(("click", .25, .5))
+            actions.put(("click", .75, .5))
+
+    scraper.show_verification = show
+    result = scraper.kpage_sign_in("name@example.com", "pw")
+    assert len(prompts) == 1 and "#3" in prompts[0][0]
+    assert prompts[0][1] == b"first frame" and prompts[0][2].is_set()
+    assert clicks == ([] if cancel else [(200, 300), (600, 300)])
+    assert ("cancelled" in result) if cancel else result == ""
+
+
+def test_live_verification_dialog_maps_scaled_clicks(qtbot):
+    from queue import Queue
+    from threading import Event
+    from PySide6.QtCore import QByteArray, QBuffer, QIODevice, Qt, QTimer
+    from PySide6.QtGui import QPixmap
+    from PySide6.QtWidgets import QApplication
+    from noveldb.qt.bridge import QtPrompts, VerificationView
+
+    frames, actions, closed = Queue(), Queue(), Event()
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.WriteOnly)
+    image = QPixmap(2400, 1400)
+    image.fill(Qt.white)
+    assert image.save(buffer, "PNG")
+    frames.put(bytes(data))
+    prompts = QtPrompts()
+
+    def respond():
+        try:
+            view = QApplication.activeModalWidget().findChild(VerificationView)
+            qtbot.mouseClick(view, Qt.LeftButton, pos=view.rect().center())
+        finally:
+            closed.set()
+
+    QTimer.singleShot(120, respond)
+    prompts._verification(None, "Test", frames, actions, closed)
+    kind, x, y = actions.get_nowait()
+    assert kind == "click" and (x, y) == pytest.approx((.5, .5), abs=.01)
+
+
+def test_verification_dialog_reaches_browser_iframe(qtbot):
+    from concurrent.futures import ThreadPoolExecutor
+    from PySide6.QtCore import QTimer, Qt
+    from PySide6.QtWidgets import QApplication
+    from noveldb.qt.bridge import QtPrompts, VerificationView
+    from external_scraper import ExternalScraper
+    api = pytest.importorskip("playwright.sync_api")
+    prompts = QtPrompts()
+
+    def worker():
+        with api.sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.set_content("""<iframe title="captcha" style="position:fixed;inset:0;width:100vw;height:100vh"
+                srcdoc="<button style='position:fixed;inset:0' onclick='parent.document.querySelector(&quot;iframe&quot;).remove()'>Test</button>"></iframe>""")
+            reader = ExternalScraper()
+            reader.show_verification = prompts.show_verification
+            def pending():
+                return page.evaluate(reader._KPAGE_SIGN_IN_STATE_JS)["captcha"]
+            assert pending()
+            assert reader._manual_verification(page, "Test", pending, lambda url: url == "about:blank")
+            assert not pending()
+            browser.close()
+
+    def respond():
+        dialog = QApplication.activeModalWidget()
+        if dialog and (view := dialog.findChild(VerificationView)):
+            timer.stop()
+            QTimer.singleShot(3000, dialog, dialog.reject)
+            qtbot.mouseClick(view, Qt.LeftButton, pos=view.rect().center())
+
+    timer = QTimer()
+    timer.timeout.connect(respond)
+    timer.start(100)
+    with ThreadPoolExecutor(1) as pool:
+        result = pool.submit(worker)
+        qtbot.waitUntil(result.done, timeout=15000)
+        result.result()
