@@ -152,6 +152,31 @@ def test_bkr_reloads_scrambled_episode_before_advancing(monkeypatch):
         browser.close()
 
 
+def test_bkr_bot_check_stops_the_download_instead_of_retrying(monkeypatch):
+    # The site shows a bot-check notice instead of the reader: say so once and read no more episodes.
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        reader = ExternalScraper()
+        monkeypatch.setattr(reader, "_bkr_wait", lambda *args: True)
+        monkeypatch.setattr(page, "wait_for_timeout", lambda ms: None)
+        loads = []
+
+        def respond(route):
+            loads.append(route.request.url)
+            route.fulfill(content_type="text/html; charset=utf-8", body=(
+                "<main><div>자동 수집 프로그램인지 "
+                "확인하고 있습니다</div></main>"))
+
+        page.route("**/*", respond)
+        assert reader._bkr_parse_chapter(URL + "/1-ep-1", "1", page) is None
+        assert reader.abort_reason == ExternalScraper._BKR_BOT_CHECK_MESSAGE
+        assert reader._bkr_parse_chapter(URL + "/1-ep-2", "2", page) is None
+        assert len(loads) == 1
+        browser.close()
+
+
 @pytest.mark.parametrize("platform", ["android", "ios"])
 def test_bkr_mobile_recovers_stalled_list_and_reader(platform):
     from pathlib import Path
