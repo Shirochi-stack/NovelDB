@@ -22,7 +22,8 @@ final class TXTWriterTests: XCTestCase {
 
         let url = try await TXTWriter().write(bundle, baseName: name, to: dir)
         let text = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertTrue(text.hasPrefix("My: Book\nWriter\n"))
+        XCTAssertTrue(text.hasPrefix("1. Start\n\n"))
+        XCTAssertFalse(text.contains("Writer"))
         XCTAssertTrue(text.contains("1. Start\n\nHello & welcome\nLine two"))
         XCTAssertTrue(text.contains("2. Next\n\nSecond\nchapter"))
         XCTAssertFalse(text.contains("x()"))

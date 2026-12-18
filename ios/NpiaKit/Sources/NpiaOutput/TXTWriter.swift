@@ -44,10 +44,8 @@ public struct TXTWriter: BookWriter {
             return folder
         }
 
-        var header = bundle.book.title + "\n"
-        if let author = bundle.book.author { header += author + "\n" }
-        if let synopsis = bundle.book.synopsis { header += "\n" + synopsis + "\n" }
-        let joined = ([header] + bundle.chapters.map(render)).joined(separator: "\n\n")
+        // No book title, author or synopsis above the text: the file holds the chapters only.
+        let joined = bundle.chapters.map(render).joined(separator: "\n\n")
         let url = directory.appendingPathComponent(baseName + ".txt")
         try Data(joined.utf8).write(to: url, options: .atomic)
         return url

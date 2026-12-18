@@ -60,7 +60,8 @@ def test_external_txt_skips_missing_and_locked_requests(tmp_path, separate):
     assert len(files) == (2 if separate else 1), logs
     assert 'First\n\nSecond' in files[0].read_text(encoding='utf-8')
     assert 'Last' in files[-1].read_text(encoding='utf-8')
-    assert all('Author: Author' in file.read_text(encoding='utf-8') for file in files)
+    assert all(file.read_text(encoding='utf-8').startswith('─') for file in files)
+    assert not any('Author' in file.read_text(encoding='utf-8') for file in files)
     if separate:
         assert files[-1].name == '0004 Same.txt'
         assert all(file.parent == tmp_path / 'Book' for file in files)

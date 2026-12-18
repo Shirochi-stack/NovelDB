@@ -40,13 +40,9 @@ class TxtWriter : BookWriter {
             return@withContext folder
         }
 
-        val header = buildString {
-            append(bundle.book.title).append('\n')
-            bundle.book.author?.let { append(it).append('\n') }
-            bundle.book.synopsis?.let { append('\n').append(it).append('\n') }
-        }
+        // No book title, author or synopsis above the text: the file holds the chapters only.
         val file = File(directory, "$baseName.txt")
-        file.writeText((listOf(header) + bundle.chapters.map(::render)).joinToString("\n\n"))
+        file.writeText(bundle.chapters.joinToString("\n\n", transform = ::render))
         file
     }
 }

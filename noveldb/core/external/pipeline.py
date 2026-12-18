@@ -2247,15 +2247,14 @@ class ExternalPipelineMixin:
         filename = f"{title}.txt"
         filepath = os.path.join(output_dir, filename)
 
-        header = f"{title}\nAuthor: {author}\n" + "=" * 60 + "\n\n"
         setting = getattr(self, '_var_separate_txt', None)
         separate = getattr(self, '_active_separate_txt', None)
         if separate is None:
             separate = bool(setting and setting.get())
 
         def entries():
-            if not separate:
-                yield 0, title, header
+            # No book title or author above the text: the file holds the chapters only.
+            first = True
             for i, ch_data in enumerate(self._chapter_results):
                 if ExternalPipelineMixin._generation_stopped(self):
                     raise _OutputStopped()
@@ -2271,8 +2270,9 @@ class ExternalPipelineMixin:
                     content = ExternalPipelineMixin._space_text_paragraphs(
                         content, ch_data.get('contentHtml', '')
                     )
-                content = ((header if separate else "") + f"\n{'─' * 40}\n{heading}\n"
+                content = (("" if separate or first else "\n") + f"{'─' * 40}\n{heading}\n"
                            + f"{'─' * 40}\n\n{content}\n")
+                first = False
                 yield chapter_number, heading, content
 
         try:

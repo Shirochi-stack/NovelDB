@@ -34,7 +34,8 @@ class TxtWriterTest {
         assertEquals("My_ Book", name)
 
         val text = TxtWriter().write(b, name, tmp.root).readText()
-        assertTrue(text.startsWith("My: Book\nWriter\n"))
+        assertTrue(text.startsWith("1. Start\n\n"))
+        assertFalse(text.contains("Writer"))
         assertTrue(text.contains("1. Start\n\nHello & welcome\nLine two"))
         assertTrue(text.contains("2. Next\n\nSecond\nchapter"))
         assertFalse(text.contains("x()"))
