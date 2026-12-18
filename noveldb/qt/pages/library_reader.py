@@ -486,6 +486,10 @@ class LocalBookReader(QWidget):
                 html = result.get("html", "")
             if not html and "href" in chapter:
                 html, folder = library.chapter_source(self.file, chapter["href"])
+                # The book's own layout (indents, paragraph gaps) over the reader's defaults.
+                css = library.chapter_css(self.file, chapter["href"], self.size * 96 / 72)
+                if css:
+                    html = f"<html><head><style>{css}</style></head><body>{html}</body></html>"
             if "live_key" in chapter and not html:
                 return
         except Exception as e:
@@ -535,6 +539,10 @@ class LocalBookReader(QWidget):
     def _resize(self, step: int) -> None:
         self.size = max(10, min(32, self.size + step))
         self._apply_look()
+        # The book's indents are worked out at the text size: lay the chapter out again, in place.
+        if self.chapters and 0 <= self.index < len(self.chapters):
+            bar = self.page.verticalScrollBar()
+            self.open_chapter(self.index, bar.value() / bar.maximum() if bar.maximum() else 0.0)
 
     def _set_theme(self, name: str) -> None:
         self.theme = name

@@ -502,7 +502,10 @@ enum KpageParsing {
     }
 
     /// Port of `_kpage_extract_from_json` (without the CSS download; see the adapter notes).
-    static func extractParagraphs(_ chunks: [Data], skipLastPage: Bool, keepFiller: Bool) -> [KpageParagraph] {
+    /// The html of a blank-line paragraph (the source's &nbsp; spacer).
+    static let spacer = "&#160;"
+
+    static func extractParagraphs(_ chunks: [Data],skipLastPage: Bool, keepFiller: Bool) -> [KpageParagraph] {
         var parsed: [(index: Int, paragraphs: [KpageParagraph])] = []
         for (chunkIndex, raw) in chunks.enumerated() {
             guard let root = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else { continue }
@@ -512,11 +515,17 @@ enum KpageParsing {
             var chunkParagraphs: [KpageParagraph] = []
             for entry in list {
                 guard let paragraph = entry as? [String: Any] else { continue }
-                let plain = collectText(paragraph).joined()
-                let fragment = collectHTML(paragraph, isRoot: true)
+                var plain = collectText(paragraph).joined()
+                var fragment = collectHTML(paragraph, isRoot: true)
                 let hasText = !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 if nodeHasImage(paragraph) && !hasText { continue }
-                if hasText || fragment.lowercased().contains("<br") {
+                // A paragraph holding only &nbsp; is the source's blank line: keep it as one
+                // (&#160;, not <br />, which some readers draw two lines tall in an empty paragraph).
+                if !hasText && (plain.contains("\u{00A0}") || fragment.contains("&nbsp;") || fragment.contains("\u{00A0}")) {
+                    plain = ""
+                    fragment = spacer
+                }
+                if hasText || fragment == spacer || fragment.lowercased().contains("<br") {
                     chunkParagraphs.append(KpageParagraph(
                         plain: plain, html: fragment,
                         type: KpageJSON.string(paragraph["type"]).uppercased(),
@@ -672,7 +681,7 @@ enum KpageParsing {
 
         for paragraph in paragraphs {
             let hasText = !paragraph.plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            let hasBreak = paragraph.html.lowercased().contains("<br")
+            let hasBreak = paragraph.html == spacer || paragraph.html.lowercased().contains("<br")
             if !hasText && !hasBreak { continue }
             let tag = tagFor(paragraph.type)
             if let previous = previousChunk, previous != paragraph.chunkIndex {

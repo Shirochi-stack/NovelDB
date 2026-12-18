@@ -18285,8 +18285,9 @@ async (ids) => {
             p_attrs = item[4] if len(item) > 4 else {}
             p_meta = item[5] if len(item) > 5 else {}
             html_lower = html_frag.lower()
+            spacer = html_frag == '&#160;'
             if (not plain.strip() and '<br' not in html_lower
-                    and '<img' not in html_lower):
+                    and '<img' not in html_lower and not spacer):
                 continue
             tag = _tag_for(p_type)
 
@@ -18295,7 +18296,7 @@ async (ids) => {
                     and chunk_index != previous_chunk):
                 _append_page_break(html_parts)
 
-            is_blank = not plain.strip() and '<br' in html_frag.lower()
+            is_blank = not plain.strip() and ('<br' in html_lower or spacer)
             is_heading = tag in {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
             if (pending_heading_break and not inserted_heading_break
                     and not is_blank and not is_heading):
@@ -18644,9 +18645,16 @@ async (ids) => {
                     plain = ''.join(_collect_text(p))
                     html_frag = _collect_html(p, is_root=True)
                     html_lower = html_frag.lower()
+                    # A paragraph holding only &nbsp; is the source's blank
+                    # line (the viewer's gap between paragraphs): keep it as
+                    # one. &#160; rather than <br />, which some readers draw
+                    # two lines tall inside an empty paragraph.
+                    if (not plain.strip() and '\xa0' in plain
+                            and '<img' not in html_lower):
+                        plain, html_frag, html_lower = '', '&#160;', '&#160;'
                     # Keep text, inline illustrations (<img>), and blank-line <br>.
                     if (plain.strip() or '<img' in html_lower
-                            or '<br' in html_lower):
+                            or '<br' in html_lower or html_frag == '&#160;'):
                         chunk_paras.append(
                             (chunk_index, content_id, p_id, plain,
                              html_frag, p_type, p_style, p_attrs))

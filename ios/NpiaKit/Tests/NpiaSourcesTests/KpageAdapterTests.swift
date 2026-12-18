@@ -226,6 +226,16 @@ final class KpageAdapterTests: XCTestCase {
 
     // Viewer data
 
+    func testNbspParagraphsStayBlankLines() {
+        let chunk = Data((#"{"contentInfo":{"contentId":0,"paragraphList":["#
+            + #"{"id":"0","type":"P","childParagraphList":[{"id":"0","type":"TEXT","text":"First."}]},"#
+            + #"{"id":"1","type":"P","childParagraphList":[{"id":"1","type":"TEXT","text":"&nbsp;"}]},"#
+            + #"{"id":"2","type":"P","childParagraphList":[{"id":"2","type":"TEXT","text":"Second."}]}]}}"#).utf8)
+        let paragraphs = KpageParsing.extractParagraphs([chunk], skipLastPage: false, keepFiller: true)
+        XCTAssertEqual(paragraphs.map(\.plain), ["First.", "", "Second."])
+        XCTAssertTrue(KpageParsing.buildOutput(paragraphs).html.contains("&#160;"))
+    }
+
     func testEncryptedChunksDecrypt() {
         // AES-GCM: key bytes 0..15, IV bytes 100..111 at the head of the file.
         let body = Data(base64Encoded:

@@ -227,6 +227,81 @@ def chapter_source(path: Path, href: str) -> Tuple[str, str]:
     return (body.group(1) if body else text), posixpath.dirname(href)
 
 
+# What the reader takes from a book's own CSS: its layout (first-line indent, paragraph gaps, line
+# height, alignment, emphasis). Colours, backgrounds, fonts and sizes stay the reader's, so its
+# themes and text size still work.
+_LAYOUT_PROPERTIES = {
+    "text-indent", "line-height", "text-align", "font-weight", "font-style", "text-decoration",
+    "margin", "margin-top", "margin-bottom", "margin-left", "margin-right",
+}
+
+
+def layout_css(css: str, em_px: float = 16.0) -> str:
+    """The layout part of a stylesheet: each rule cut down to `_LAYOUT_PROPERTIES`, at-rules dropped.
+
+    Lengths in em/rem become px at `em_px` (the reader's text size): Qt's rich text reads only px.
+    """
+    def to_px(value: str) -> str:
+        return re.sub(r"(-?\d*\.?\d+)r?em\b", lambda m: f"{round(float(m.group(1)) * em_px)}px", value)
+
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    # @media/@supports blocks hold nested rules; @font-face/@page hold no layout for a paragraph.
+    while True:
+        stripped = re.sub(r"@[^{};]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
+        stripped = re.sub(r"@[^{};]*;", "", stripped)
+        if stripped == css:
+            break
+        css = stripped
+    rules = []
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        selector = selector.strip()
+        # The reader's page lays out the text; a rule for the page itself or a child selector
+        # (which it reads as a descendant one) could hide or shift the whole chapter.
+        if not selector or ">" in selector or re.search(r"\b(html|body)\b", selector):
+            continue
+        kept: Dict[str, str] = {}
+        for declaration in body.split(";"):
+            name, _, value = declaration.partition(":")
+            name, value = name.strip().lower(), value.strip()
+            if name in _LAYOUT_PROPERTIES and value:
+                kept[name] = to_px(value) if name != "line-height" else value
+        # A browser lets the gap between two paragraphs be the larger of their margins; Qt adds
+        # them up, doubling every gap. One margin below each paragraph, the larger, gives the gap.
+        top, bottom = kept.get("margin-top", ""), kept.get("margin-bottom", "")
+        sizes = [float(m.group(1)) for m in (re.fullmatch(r"(-?\d*\.?\d+)px", v) for v in (top, bottom)) if m]
+        if top and len(sizes) == (2 if bottom else 1):
+            kept["margin-top"] = "0px"
+            kept["margin-bottom"] = f"{max(sizes):g}px"
+        if kept:
+            rules.append(f"{selector} {{ {'; '.join(f'{k}: {v}' for k, v in kept.items())} }}")
+    return "\n".join(rules)
+
+
+def chapter_css(path: Path, href: str, em_px: float = 16.0) -> str:
+    """The layout CSS of an EPUB chapter (`layout_css` of its linked stylesheets and <style>s)."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            text = archive.read(href).decode("utf-8", "replace")
+            head = re.search(r"<head[^>]*>(.*?)</head>", text, re.S | re.I)
+            head = head.group(1) if head else ""
+            parts = []
+            for link in re.findall(r"<link\b[^>]*>", head, re.I):
+                if not re.search(r"rel\s*=\s*[\"'][^\"']*stylesheet", link, re.I):
+                    continue
+                target = re.search(r"href\s*=\s*[\"']([^\"']+)[\"']", link, re.I)
+                if not target:
+                    continue
+                name = posixpath.normpath(posixpath.join(posixpath.dirname(href), html.unescape(target.group(1)).split("#")[0]))
+                try:
+                    parts.append(archive.read(name).decode("utf-8", "replace"))
+                except KeyError:
+                    continue
+            parts += re.findall(r"<style[^>]*>(.*?)</style>", head, re.S | re.I)
+    except (KeyError, OSError, zipfile.BadZipFile):
+        return ""
+    return layout_css("\n".join(parts), em_px)
+
+
 def read_member(path: Path, name: str) -> Optional[bytes]:
     try:
         with zipfile.ZipFile(path) as archive:

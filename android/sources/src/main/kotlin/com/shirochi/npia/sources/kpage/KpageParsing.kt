@@ -501,6 +501,9 @@ internal object KpageParsing {
         return children(node).any { nodeHasImage(it) }
     }
 
+    /** The html of a blank-line paragraph (the source's &nbsp; spacer). */
+    const val SPACER = "&#160;"
+
     /** Port of `_kpage_extract_from_json` (without the CSS download). */
     fun extractParagraphs(chunks: List<ByteArray>, skipLastPage: Boolean, keepFiller: Boolean): List<KpageParagraph> {
         val parsed = mutableListOf<Pair<Int, List<KpageParagraph>>>()
@@ -512,11 +515,17 @@ internal object KpageParsing {
             val chunkParagraphs = mutableListOf<KpageParagraph>()
             for (entry in list) {
                 val paragraph = entry as? JsonObject ?: continue
-                val plain = collectText(paragraph).joinToString("")
-                val fragment = collectHtml(paragraph, true)
+                var plain = collectText(paragraph).joinToString("")
+                var fragment = collectHtml(paragraph, true)
                 val hasText = plain.trim().isNotEmpty()
                 if (nodeHasImage(paragraph) && !hasText) continue
-                if (hasText || fragment.lowercase().contains("<br")) {
+                // A paragraph holding only &nbsp; is the source's blank line: keep it as one
+                // (&#160;, not <br />, which some readers draw two lines tall in an empty paragraph).
+                if (!hasText && (plain.contains('\u00A0') || fragment.contains("&nbsp;") || fragment.contains('\u00A0'))) {
+                    plain = ""
+                    fragment = SPACER
+                }
+                if (hasText || fragment == SPACER || fragment.lowercase().contains("<br")) {
                     chunkParagraphs += KpageParagraph(
                         plain = plain, html = fragment,
                         type = KpageJson.string(paragraph["type"]).uppercase(),
@@ -651,7 +660,7 @@ internal object KpageParsing {
 
         for (paragraph in paragraphs) {
             val hasText = paragraph.plain.trim().isNotEmpty()
-            val hasBreak = paragraph.html.lowercase().contains("<br")
+            val hasBreak = paragraph.html == SPACER || paragraph.html.lowercase().contains("<br")
             if (!hasText && !hasBreak) continue
             val tag = tagFor(paragraph.type)
             val previous = previousChunk

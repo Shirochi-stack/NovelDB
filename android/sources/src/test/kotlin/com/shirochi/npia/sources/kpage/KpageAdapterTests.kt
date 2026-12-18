@@ -223,6 +223,18 @@ class KpageAdapterTests {
     // Viewer data
 
     @Test
+    fun nbspParagraphsStayBlankLines() {
+        val chunk = utf8(
+            """{"contentInfo":{"contentId":0,"paragraphList":[""" +
+                """{"id":"0","type":"P","childParagraphList":[{"id":"0","type":"TEXT","text":"First."}]},""" +
+                """{"id":"1","type":"P","childParagraphList":[{"id":"1","type":"TEXT","text":"&nbsp;"}]},""" +
+                """{"id":"2","type":"P","childParagraphList":[{"id":"2","type":"TEXT","text":"Second."}]}]}}""")
+        val paragraphs = KpageParsing.extractParagraphs(listOf(chunk), false, true)
+        assertEquals(listOf("First.", "", "Second."), paragraphs.map { it.plain })
+        assertTrue(KpageParsing.buildOutput(paragraphs).html.contains("&#160;"))
+    }
+
+    @Test
     fun encryptedChunksDecrypt() {
         // AES-GCM: key bytes 0..15, IV bytes 100..111 at the head of the file.
         val body = java.util.Base64.getDecoder().decode(
