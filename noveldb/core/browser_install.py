@@ -237,6 +237,59 @@ def downloaded_options(log=None) -> dict:
     return {"channel": "chromium"}
 
 
+def downloaded_version() -> str:
+    """The version of the Chromium this Playwright release downloads (e.g. "148.0.7778.96")."""
+    try:
+        import playwright
+
+        table = Path(playwright.__file__).resolve().parent / "driver" / "package" / "browsers.json"
+        for entry in json.loads(table.read_text(encoding="utf-8"))["browsers"]:
+            if entry.get("name") == "chromium":
+                return str(entry.get("browserVersion") or "")
+    except Exception:
+        pass
+    return ""
+
+
+def _major(version: str) -> int:
+    match = re.match(r"\s*(\d+)", version or "")
+    return int(match.group(1)) if match else 0
+
+
+def profile_last_version(folder) -> str:
+    """The browser version that last opened a profile folder ("" for a new folder)."""
+    try:
+        return (Path(folder) / "Last Version").read_text(encoding="utf-8", errors="ignore").strip()
+    except OSError:
+        return ""
+
+
+def profile_dir(base, options: dict) -> str:
+    """The profile folder a launch with `options` may open, so no profile is ever damaged.
+
+    The base folder belongs to the installed Chrome/Edge, which the app's other flows already open
+    it with. Two launches get a folder of their own next to it instead (`<base>-chromium`,
+    `<base>-custom`): a program set in Settings, and the downloaded Chromium when a newer browser
+    already wrote to the base folder (an older Chromium can damage a newer profile, and on Windows
+    cannot read Chrome's newer cookie encryption). The base folder is never changed for them; their
+    sign-ins come from the app's saved login backup, which every launch restores.
+    """
+    base = str(base)
+    sibling = None
+    if options.get("channel") == "chromium":
+        last, mine = _major(profile_last_version(base)), _major(downloaded_version())
+        if last and mine and last > mine:
+            sibling = base.rstrip("\\/") + "-chromium"
+    elif options.get("executable_path") and _custom_path and \
+            os.path.normcase(os.path.abspath(options["executable_path"])) == \
+            os.path.normcase(os.path.abspath(_custom_path)):
+        sibling = base.rstrip("\\/") + "-custom"
+    if sibling is None:
+        return base
+    os.makedirs(sibling, exist_ok=True)
+    return sibling
+
+
 def describe() -> str:
     """One line for Settings: which browser the hidden browser uses."""
     name, path = installed_browser()

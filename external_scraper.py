@@ -4910,15 +4910,16 @@ class ExternalScraper(SiteEnginesMixin):
             except Exception:
                 self.cleanup()
 
-        user_data_dir = self._get_user_data_dir()
+        # Installed Chrome, then Edge, then Playwright's Chromium (downloaded once): see
+        # noveldb/core/browser_install.py. All run in the new headless mode. profile_dir never
+        # lets an older browser open a profile a newer one wrote.
+        browser_options = browser_install.launch_options(self.log)
+        user_data_dir = browser_install.profile_dir(self._get_user_data_dir(), browser_options)
         self.log("Launching headless browser...")
         self.log(f"Browser profile: {user_data_dir}")
         if not self._playwright:
             # One driver serves every profile's browser (profiles kept open share it).
             self._playwright = sync_playwright().start()
-        # Installed Chrome, then Edge, then Playwright's Chromium (downloaded once): see
-        # noveldb/core/browser_install.py. All run in the new headless mode.
-        browser_options = browser_install.launch_options(self.log)
         try:
             self._context = self._playwright.chromium.launch_persistent_context(
                 user_data_dir,
@@ -5209,9 +5210,10 @@ class ExternalScraper(SiteEnginesMixin):
 
         self._playwright = sync_playwright().start()
         try:
+            installed = browser_install.installed_options()
             self._context = self._playwright.chromium.launch_persistent_context(
-                user_data_dir,
-                **browser_install.installed_options(),
+                browser_install.profile_dir(user_data_dir, installed),
+                **installed,
                 headless=False,
                 args=visible_args,
                 ignore_https_errors=True,
@@ -5238,9 +5240,10 @@ class ExternalScraper(SiteEnginesMixin):
                 "using Playwright's Chromium."
             )
             self.log(f"Chrome launch warning: {chrome_error}")
+            downloaded = browser_install.downloaded_options(self.log)
             self._context = self._playwright.chromium.launch_persistent_context(
-                user_data_dir,
-                **browser_install.downloaded_options(self.log),
+                browser_install.profile_dir(user_data_dir, downloaded),
+                **downloaded,
                 headless=False,
                 args=[
                     *visible_args,
@@ -6894,10 +6897,11 @@ Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
         try:
             self._playwright = sync_playwright().start()
             try:
+                installed = browser_install.installed_options()
                 self._context = (
                     self._playwright.chromium.launch_persistent_context(
-                        qdn_user_data_dir,
-                        **browser_install.installed_options(),
+                        browser_install.profile_dir(qdn_user_data_dir, installed),
+                        **installed,
                         **qdn_context_options,
                     )
                 )
@@ -6908,10 +6912,11 @@ Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
                     "using Playwright's Chromium."
                 )
                 self.log(f"[Qdn] Chrome launch warning: {chrome_error}")
+                downloaded = browser_install.downloaded_options(self.log)
                 self._context = (
                     self._playwright.chromium.launch_persistent_context(
-                        qdn_user_data_dir,
-                        **browser_install.downloaded_options(self.log),
+                        browser_install.profile_dir(qdn_user_data_dir, downloaded),
+                        **downloaded,
                         **qdn_context_options,
                     )
                 )

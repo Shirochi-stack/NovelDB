@@ -102,3 +102,22 @@ def test_settings_page_shows_browser_and_download_button(tmp_path, monkeypatch, 
     qtbot.addWidget(form)
     assert any(b.text() == "Download Chromium now" for b in form.findChildren(QPushButton))
     assert any(label.text() == bi.describe() for label in form.findChildren(QLabel))
+
+def test_profile_rule_never_hands_a_newer_profile_to_an_older_browser(tmp_path, monkeypatch):
+    base = tmp_path / "browser_data"
+    base.mkdir()
+    monkeypatch.setattr(bi, "downloaded_version", lambda: "148.0.7778.96")
+    chromium = {"channel": "chromium"}
+    assert bi.profile_dir(base, chromium) == str(base)  # a new profile
+    (base / "Last Version").write_text("148.0.7778.96")
+    assert bi.profile_dir(base, chromium) == str(base)  # written by the same Chromium
+    (base / "Last Version").write_text("158.0.8127.108")  # Chrome has opened it since
+    sibling = bi.profile_dir(base, chromium)
+    assert sibling == str(base) + "-chromium" and (tmp_path / "browser_data-chromium").is_dir()
+    assert (base / "Last Version").read_text() == "158.0.8127.108"  # left as it was
+    # Installed Chrome/Edge keep the base folder, which the other flows open with them too.
+    chrome = _exe(tmp_path, "chrome.exe")
+    assert bi.profile_dir(base, {"executable_path": chrome}) == str(base)
+    # A program picked in Settings gets a folder of its own.
+    bi.configure(chrome)
+    assert bi.profile_dir(base, {"executable_path": chrome}) == str(base) + "-custom"
