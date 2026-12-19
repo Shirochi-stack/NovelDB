@@ -136,6 +136,11 @@ object DesktopConfig {
             ntkNpiaCover = (c["ext_ntk_npia_cover"] ?: c["ext_ntk_${LEGACY_NPIA}_cover"]).bool() ?: s.ntkNpiaCover,
             nwebStoreCover = c.bool("ext_syosetu_amazon_cover") ?: s.nwebStoreCover,
             koboHorizontalLayout = c.bool("ext_kobo_horizontal_layout") ?: s.koboHorizontalLayout,
+            twkanScript = when (c.string("ext_twkan_script")) {
+                ChineseScript.SIMPLIFIED -> ChineseScript.SIMPLIFIED
+                ChineseScript.TRADITIONAL -> ChineseScript.TRADITIONAL
+                else -> s.twkanScript
+            },
         )
 
         val e = base.engines
@@ -284,6 +289,7 @@ object DesktopConfig {
         put("ext_ntk_npia_cover", s.sources.ntkNpiaCover)
         put("ext_syosetu_amazon_cover", s.sources.nwebStoreCover)
         put("ext_kobo_horizontal_layout", s.sources.koboHorizontalLayout)
+        put("ext_twkan_script", s.sources.twkanScript)
 
         put("source_engine_order", s.engines.fullOrder().map { it.raw })
         put("source_engines_off", s.engines.disabled.filter { SiteEngine.fromRaw(it) != null })

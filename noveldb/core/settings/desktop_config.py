@@ -335,6 +335,7 @@ def import_config(c: dict, base: Optional[AppSettings] = None) -> AppSettings:
         if _bool(_first(c, "ext_ntk_npia_cover", f"ext_ntk_{LEGACY_NPIA}_cover")) is not None else s.ntk_npia_cover,
         nweb_store_cover=_first_bool(c, "ext_syosetu_amazon_cover", s.nweb_store_cover),
         kobo_horizontal_layout=_first_bool(c, "ext_kobo_horizontal_layout", s.kobo_horizontal_layout),
+        twkan_script="simplified" if c.get("ext_twkan_script") == "simplified" else "traditional",
         regular_browser=_first_bool(c, "ext_regular_browser", s.regular_browser),
         disable_profile_rotation=_first_bool(c, "ext_disable_profile_rotation", s.disable_profile_rotation),
         webtoons_emulator_download=_first_bool(c, "ext_webtoons_emulator_download", s.webtoons_emulator_download),
@@ -608,6 +609,7 @@ def export_config(s: AppSettings, existing: Optional[dict] = None, include_secre
     c["ext_ntk_npia_cover"] = src.ntk_npia_cover
     c["ext_syosetu_amazon_cover"] = src.nweb_store_cover
     c["ext_kobo_horizontal_layout"] = src.kobo_horizontal_layout
+    c["ext_twkan_script"] = src.twkan_script
     c["ext_regular_browser"] = src.regular_browser
     c["ext_browser_profiles"] = src.browser_profiles
     c["ext_browser_profile"] = src.browser_profile

@@ -64,6 +64,7 @@ import com.shirochi.npia.app.validCatalogUrl
 import com.shirochi.npia.app.Route
 import com.shirochi.npia.app.model.count
 import com.shirochi.npia.core.AppSettings
+import com.shirochi.npia.core.ChineseScript
 import com.shirochi.npia.core.EngineSettings
 import com.shirochi.npia.core.ImageFormat
 import com.shirochi.npia.core.NamingMode
@@ -98,7 +99,7 @@ fun SettingsScreen(model: AppViewModel) {
         SectionHeader("Downloads")
         NavRow("General", "Format, chapter range, threads, rate limiting, cache") { model.push(Route.General) }
         NavRow("Per-source overrides") { model.push(Route.Overrides) }
-        NavRow("Source options", "kpage, ntk, nweb, kobo") { model.push(Route.SourceOptions) }
+        NavRow("Source options", "kpage, ntk, nweb, kobo, twkan") { model.push(Route.SourceOptions) }
         NavRow("Site engines", "Engine order, fallbacks and updates") { model.push(Route.Engines) }
         NavRow("npia login", "Account, notices, tag search") { model.push(Route.Npia) }
         NavRow("kpage login", "Account; signs the browser in without showing it") { model.push(Route.Kpage) }
@@ -255,6 +256,21 @@ fun SourceOptionsScreen(model: AppViewModel) {
     SettingsColumn {
         for (source in listOf(SourceId.KPAGE, SourceId.NTK, SourceId.NWEB, SourceId.KOBO)) {
             SourceOptions(source, settings) { next -> update { it.copy(sources = next.sources, images = next.images, npia = next.npia) } }
+        }
+        // twkan.com is a generic site (no source of its own); it serves Traditional Chinese.
+        Text(
+            "twkan options",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
+        )
+        val script = settings.sources.twkanScript
+        ChipFlow {
+            for ((value, label) in listOf(ChineseScript.TRADITIONAL to "Traditional (繁體)", ChineseScript.SIMPLIFIED to "Simplified (简体)")) {
+                ToggleChip(label, script == value) { on ->
+                    if (on) update { it.copy(sources = it.sources.copy(twkanScript = value)) }
+                }
+            }
         }
     }
 }

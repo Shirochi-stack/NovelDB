@@ -5,6 +5,7 @@ import com.shirochi.npia.core.BookInfo
 import com.shirochi.npia.core.ChapterContent
 import com.shirochi.npia.core.ChapterRangeText
 import com.shirochi.npia.core.ChapterRef
+import com.shirochi.npia.core.ChineseScript
 import com.shirochi.npia.core.UnlockResult
 import com.shirochi.npia.core.ChapterResult
 import com.shirochi.npia.core.HttpFetching
@@ -134,6 +135,20 @@ class DownloadPipeline(
     private fun skipChapterImages(settings: AppSettings, url: String): Boolean =
         settings.images.skipChapterImages && (settings.images.skipImagesAllSites || isBkr(url))
 
+    /** A twkan.com book with Simplified Chinese chosen in Settings (the site itself serves Traditional). */
+    private fun simplifiedChinese(settings: AppSettings, url: String): Boolean =
+        settings.sources.twkanScript == ChineseScript.SIMPLIFIED && ChineseScript.isScriptHost(url)
+
+    private fun simplified(ref: ChapterRef): ChapterRef = ref.copy(title = ChineseScript.toSimplified(ref.title))
+
+    private fun simplified(book: BookInfo): BookInfo = book.copy(
+        title = ChineseScript.toSimplified(book.title),
+        author = book.author?.let(ChineseScript::toSimplified),
+        synopsis = book.synopsis?.let(ChineseScript::toSimplified),
+        chapters = book.chapters.map { simplified(it) },
+        notices = book.notices.map { simplified(it) },
+    )
+
     private fun isBkr(url: String): Boolean {
         val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase()?.trimEnd('.') ?: return false
         val domain = "\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com"
@@ -194,7 +209,8 @@ class DownloadPipeline(
             else ImagePrefetch(http, store, shared.imageWorkers, coroutineContext, logger = logger)
         // A Folder or ZIP output: each chapter is prepared (and stitched) as soon as its images are in,
         // not after the last chapter is read (EarlyChapters).
-        val chapterExport = if (!skipImages && !settings.images.saveImageUrlsOnly &&
+        // Not for a book converted to Simplified Chinese: that happens once every chapter is in.
+        val chapterExport = if (!skipImages && !settings.images.saveImageUrlsOnly && !simplifiedChinese(settings, url) &&
             shared.formats.any { it == OutputFormat.FOLDER || it == OutputFormat.ZIP }) {
             FolderWriter.Prepared(outputDirectory, settings.images, images)
         } else null
@@ -329,12 +345,15 @@ class DownloadPipeline(
         }
         val stripImages = if (skipChapterImages(settings, url))
             Regex("""(?is)<(?:img|image|source)\b[^>]*>|</?picture\b[^>]*>""") else null
+        val toSimplified = simplifiedChinese(settings, url)
+        if (toSimplified) logger.log(LogLevel.INFO, "Converting to Simplified Chinese")
         val chapters = mutableListOf<ChapterContent>()
         val skipped = mutableListOf<Pair<ChapterRef, String>>()
         for (result in results) {
             when (result) {
-                is ChapterResult.Content -> chapters += if (stripImages == null) result.content
-                    else result.content.copy(html = stripImages.replace(result.content.html, ""), images = emptyList())
+                is ChapterResult.Content -> chapters += (if (stripImages == null) result.content
+                    else result.content.copy(html = stripImages.replace(result.content.html, ""), images = emptyList()))
+                    .let { if (toSimplified) it.copy(ref = simplified(it.ref), html = ChineseScript.toSimplified(it.html)) else it }
                 is ChapterResult.Refused -> skipped += result.ref to result.reason
                 is ChapterResult.Failed -> skipped += result.ref to result.message
             }
@@ -345,7 +364,7 @@ class DownloadPipeline(
             "Chapters: ${chapters.size} downloaded" + (if (skipped.isNotEmpty()) ", ${skipped.size} skipped or failed" else ""),
         )
 
-        return writeOutputs(book, chapters, skipped, source, shared, settings, http, url, store, started, onPhase, prepared, stopped,
+        return writeOutputs(if (toSimplified) simplified(book) else book, chapters, skipped, source, shared, settings, http, url, store, started, onPhase, prepared, stopped,
             prefetch, early?.done.orEmpty())
     }
 

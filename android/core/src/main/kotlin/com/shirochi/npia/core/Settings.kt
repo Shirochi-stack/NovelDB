@@ -336,6 +336,8 @@ data class SourceOptions(
     /** nweb: prefer the store cover image. */
     val nwebStoreCover: Boolean = false,
     val koboHorizontalLayout: Boolean = false,
+    /** twkan.com serves Traditional Chinese; [ChineseScript.SIMPLIFIED] converts its downloads. */
+    val twkanScript: String = ChineseScript.TRADITIONAL,
 )
 
 @Serializable

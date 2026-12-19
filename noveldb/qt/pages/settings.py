@@ -610,6 +610,9 @@ def sources_form(context: AppContext) -> Form:
             "sources.nweb_store_cover")
     f.add_section("kobo")
     f.check("Horizontal page layout", "sources.kobo_horizontal_layout")
+    f.add_section("twkan")
+    f.combo("Chinese script", "sources.twkan_script",
+            {"traditional": "Traditional (繁體)", "simplified": "Simplified (简体)"})
     f.add_section("Browser")
     f.check("Use the regular browser profile (signed-in sites)", "sources.regular_browser")
     f.check("Disable profile rotation", "sources.disable_profile_rotation")

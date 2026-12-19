@@ -273,6 +273,8 @@ public struct SourceOptions: Codable, Sendable, Equatable {
     /// nweb: prefer the store cover image.
     public var nwebStoreCover = false
     public var koboHorizontalLayout = false
+    /// twkan.com serves Traditional Chinese; `ChineseScript.simplified` converts its downloads.
+    public var twkanScript = ChineseScript.traditional
 
     public init() {}
 }

@@ -272,6 +272,8 @@ class SourceOptions:
     ntk_npia_cover: bool = False
     nweb_store_cover: bool = False
     kobo_horizontal_layout: bool = True
+    # twkan.com serves Traditional Chinese; "simplified" converts its downloads (chinese_script.py).
+    twkan_script: str = "traditional"
     regular_browser: bool = False
     # Enter Browser profiles: how many there are, and the one in use. Each has its own sign-in
     # sessions; downloads use the selected one.

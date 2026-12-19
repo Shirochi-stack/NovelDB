@@ -26,6 +26,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from external_scraper import ExternalScraper, write_text_output
+from noveldb.core import chinese_script
 from noveldb.core.chapter_cache import ChapterCache
 from noveldb.core.chapter_timing import timing_suffix
 from noveldb.core.net_timeouts import page_timeout_ms, request_timeout
@@ -98,6 +99,44 @@ class ExternalPipelineMixin:
         url = book.get('bookUrl') or getattr(getattr(self, '_scraper', None), '_book_url', '')
         return bool((all_sites and all_sites.get()) or book.get('_bkr') or ExternalScraper._is_bkr(url or ''))
 
+    def _simplified_chinese(self):
+        """True when this download is a twkan.com book and Settings asks for Simplified Chinese."""
+        choice = getattr(self, '_var_twkan_script', None)
+        if not choice or choice.get() != chinese_script.SIMPLIFIED:
+            return False
+        book = getattr(self, '_book_data', None) or {}
+        url = book.get('bookUrl') or getattr(getattr(self, '_scraper', None), '_book_url', '') or ''
+        if not url:
+            url_var = getattr(self, '_url_var', None)
+            url = url_var.get() if url_var is not None and hasattr(url_var, 'get') else str(url_var or '')
+        return chinese_script.is_script_host(url)
+
+    @staticmethod
+    def _simplified_book(book):
+        if not book:
+            return book
+        clean = dict(book)
+        for key in ('bookname', 'author', 'introduction'):
+            if key in clean:
+                clean[key] = chinese_script.to_simplified(clean[key])
+        if isinstance(clean.get('chapters'), list):
+            clean['chapters'] = [
+                dict(ch, name=chinese_script.to_simplified(ch.get('name'))) if isinstance(ch, dict) else ch
+                for ch in clean['chapters']
+            ]
+        return clean
+
+    @staticmethod
+    def _simplified_chapter(chapter):
+        """A copy of `chapter` in Simplified characters; the cached original is left as it was."""
+        if not isinstance(chapter, dict) or chapter.get('_locked'):
+            return chapter
+        clean = dict(chapter)
+        for key in ('chapterName', 'contentHtml', 'contentText'):
+            if key in clean:
+                clean[key] = chinese_script.to_simplified(clean[key])
+        return clean
+
     @staticmethod
     def _without_chapter_images(chapter):
         if not chapter or chapter.get('_locked'):
@@ -113,6 +152,8 @@ class ExternalPipelineMixin:
         Folder or ZIP output, it is written and stitched as soon as they are in (`EarlyChapters`)."""
         if not isinstance(data, dict) or data.get("_locked"):
             return
+        if ExternalPipelineMixin._simplified_chinese(self):
+            data = ExternalPipelineMixin._simplified_chapter(data)
         lookahead = getattr(self, "_kpage_images", None)
         if lookahead:
             lookahead.offer(data)
@@ -126,6 +167,8 @@ class ExternalPipelineMixin:
             return
         if ExternalPipelineMixin._skip_chapter_images(self):
             data = ExternalPipelineMixin._without_chapter_images(data)
+        if ExternalPipelineMixin._simplified_chinese(self):
+            data = ExternalPipelineMixin._simplified_chapter(data)
         body = ""
         if data and not data.get("_locked"):
             body = data.get("contentHtml") or '<div style="white-space:pre-wrap">' + html.escape(data.get("contentText") or "") + '</div>'
@@ -1871,6 +1914,9 @@ class ExternalPipelineMixin:
         data = self._book_data
         if not data:
             return
+        simplified = ExternalPipelineMixin._simplified_chinese(self)
+        if simplified:
+            data = self._book_data = ExternalPipelineMixin._simplified_book(data)
 
         title = _sanitize_filename(data.get('bookname', 'novel'))
         # A ranged download is named after its range ("Title (4-7)"): downloads of different
@@ -1893,6 +1939,10 @@ class ExternalPipelineMixin:
         if original and ExternalPipelineMixin._skip_chapter_images(self):
             self._chapter_results = [ExternalPipelineMixin._without_chapter_images(ch) for ch in original]
             self._log("Skipping chapter images. Keeping the book cover.")
+        if original and simplified:
+            self._chapter_results = [ExternalPipelineMixin._simplified_chapter(ch)
+                                     for ch in self._chapter_results]
+            self._log("Converting to Simplified Chinese.")
         self._var_format.set(formats[0])
         self._log(
             "Selected outputs: "

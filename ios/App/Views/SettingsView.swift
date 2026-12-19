@@ -238,6 +238,16 @@ struct SourceOptionsForm: View {
             Section("kobo") {
                 Toggle("Horizontal Japanese text (kobo)", isOn: $model.settings.sources.koboHorizontalLayout)
             }
+            Section {
+                Picker("Chinese script", selection: $model.settings.sources.twkanScript) {
+                    Text("Traditional (繁體)").tag(ChineseScript.traditional)
+                    Text("Simplified (简体)").tag(ChineseScript.simplified)
+                }
+            } header: {
+                Text("twkan")
+            } footer: {
+                Text("twkan.com serves Traditional Chinese. Simplified converts the downloaded book.")
+            }
         }
         .themedBackground()
         .navigationTitle("Source options")

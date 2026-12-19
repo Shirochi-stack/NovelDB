@@ -150,6 +150,7 @@ def external_values(
         "_var_cache_images": run.cache_images,
         "_var_blank_paragraph_lines": text.blank_paragraph_lines,
         "_var_kobo_horizontal_layout": sources.kobo_horizontal_layout,
+        "_var_twkan_script": sources.twkan_script,
         "_var_regular_browser": sources.regular_browser,
         "_var_webtoons_emulator_download": sources.webtoons_emulator_download,
         "_var_browser_profile": sources.browser_profile,

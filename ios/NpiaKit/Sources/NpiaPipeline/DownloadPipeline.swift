@@ -327,11 +327,14 @@ public struct DownloadPipeline: Sendable {
         let isBkr = host == domain || host.hasSuffix("." + domain)
         let skipImages = settings.images.skipChapterImages == true &&
             (settings.images.skipImagesAllSites == true || isBkr)
+        // twkan.com serves Traditional Chinese; Settings can ask for Simplified. The book is converted once
+        // every chapter is in, so the Folder/ZIP output is not prepared chapter by chapter for it.
+        let toSimplified = settings.sources.twkanScript == ChineseScript.simplified && ChineseScript.isScriptHost(url.absoluteString)
         let prefetch = (skipImages || settings.images.saveImageURLsOnly) ? nil
             : ImagePrefetch(http: client, workers: shared.imageWorkers, logger: logger)
         defer { prefetch?.close() }
         let processor = ImageProcessor(settings: settings.images)
-        let prepared = !skipImages && !settings.images.saveImageURLsOnly && shared.formats.contains(where: { $0 == .folder || $0 == .zip })
+        let prepared = !skipImages && !settings.images.saveImageURLsOnly && !toSimplified && shared.formats.contains(where: { $0 == .folder || $0 == .zip })
             ? try FolderWriter.Prepared(directory: outputDirectory, options: settings.images) : nil
         defer { prepared?.close() }
         let compressAfter = prepared != nil && settings.images.compressAfterStitch
@@ -390,12 +393,17 @@ public struct DownloadPipeline: Sendable {
                         of: #"(?is)<(?:img|image|source)\b[^>]*>|</?picture\b[^>]*>"#,
                         with: "", options: .regularExpression)
                 }
+                if toSimplified {
+                    content.ref.title = ChineseScript.toSimplified(content.ref.title)
+                    content.html = ChineseScript.toSimplified(content.html)
+                }
                 chapters.append(content)
             case .refused(let ref, let reason), .failed(let ref, let reason): skipped.append((ref, reason))
             }
         }
         onPhase(.fetchingChapters(done: chapters.count, total: selected.count))
         logger.log(skipped.isEmpty ? .info : .warning, "Read \(chapters.count) of \(selected.count) chapters" + (skipped.isEmpty ? "" : ", \(skipped.count) skipped"))
+        let outputBook = toSimplified ? Self.simplified(book) : book
 
         let allChapters = chapters
         if !earlier.isEmpty {
@@ -457,8 +465,8 @@ public struct DownloadPipeline: Sendable {
             cover = ProcessedCover(data: processed.data, fileExtension: processed.fileExtension)
         }
 
-        let bundle = BookBundle(book: book, chapters: chapters, images: imageOutput.images, cover: cover, settings: settings)
-        let baseName = Writers.baseName(for: book, settings: shared)
+        let bundle = BookBundle(book: outputBook, chapters: chapters, images: imageOutput.images, cover: cover, settings: settings)
+        let baseName = Writers.baseName(for: outputBook, settings: shared)
         var files: [URL] = []
         for format in shared.formats {
             onPhase(.writing(format))
@@ -497,7 +505,7 @@ public struct DownloadPipeline: Sendable {
             // The nameID is the stand-in name (`<source>_<book id>`) for a title with nothing
             // usable in ASCII; the files of one job are bundled like any other upload.
             let nameID = UploadNaming.nameID(source: source.rawValue, bookID: book.id, url: url)
-            let items = files.map { UploadItem(file: $0, title: book.title, nameID: nameID) }
+            let items = files.map { UploadItem(file: $0, title: outputBook.title, nameID: nameID) }
             let label = files.count == 1 ? files[0].lastPathComponent : "\(files.count) files"
             onPhase(.uploading(label))
             logger.log(.info, "Uploading \(label)")
@@ -517,7 +525,7 @@ public struct DownloadPipeline: Sendable {
 
         logger.log(.info, "Finished in " + String(format: "%.1f", Date().timeIntervalSince(started)) + " s")
         onPhase(.finished)
-        return JobOutcome(book: book, files: files, uploads: uploads, skipped: skipped)
+        return JobOutcome(book: outputBook, files: files, uploads: uploads, skipped: skipped)
     }
 
     /// Logs each chapter result and advances progress immediately, including results from retries.
@@ -689,5 +697,18 @@ private final class ChapterTimings: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return values.removeValue(forKey: id)
+    }
+}
+
+extension DownloadPipeline {
+    /// The book's title, author, synopsis and chapter titles in Simplified Chinese (twkan.com setting).
+    static func simplified(_ book: BookInfo) -> BookInfo {
+        var out = book
+        out.title = ChineseScript.toSimplified(book.title)
+        out.author = book.author.map(ChineseScript.toSimplified)
+        out.synopsis = book.synopsis.map(ChineseScript.toSimplified)
+        out.chapters = book.chapters.map { var ref = $0; ref.title = ChineseScript.toSimplified(ref.title); return ref }
+        out.notices = book.notices.map { var ref = $0; ref.title = ChineseScript.toSimplified(ref.title); return ref }
+        return out
     }
 }

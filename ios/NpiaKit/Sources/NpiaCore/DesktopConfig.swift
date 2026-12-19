@@ -126,6 +126,9 @@ public enum DesktopConfig {
         s.sources.ntkNpiaCover = bool(c["ext_ntk_npia_cover"] ?? c["ext_ntk_\(legacyNpia)_cover"]) ?? s.sources.ntkNpiaCover
         s.sources.nwebStoreCover = bool(c["ext_syosetu_amazon_cover"]) ?? s.sources.nwebStoreCover
         s.sources.koboHorizontalLayout = bool(c["ext_kobo_horizontal_layout"]) ?? s.sources.koboHorizontalLayout
+        if let script = c["ext_twkan_script"] as? String, [ChineseScript.traditional, ChineseScript.simplified].contains(script) {
+            s.sources.twkanScript = script
+        }
 
         // Site engines: order (unknown names dropped, missing ones appended), switched-off ones, opt-in updates.
         var engines = s.engines
@@ -256,6 +259,7 @@ public enum DesktopConfig {
         c["ext_ntk_npia_cover"] = s.sources.ntkNpiaCover
         c["ext_syosetu_amazon_cover"] = s.sources.nwebStoreCover
         c["ext_kobo_horizontal_layout"] = s.sources.koboHorizontalLayout
+        c["ext_twkan_script"] = s.sources.twkanScript
 
         c["source_engine_order"] = s.engines.fullOrder().map { $0.rawValue }
         c["source_engines_off"] = s.engines.disabled.map { $0.rawValue }
