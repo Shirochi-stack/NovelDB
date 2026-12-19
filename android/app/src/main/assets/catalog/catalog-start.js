@@ -164,7 +164,8 @@ async function renderedPage(url) {
     if (carrier == null) return null;
     const bkr = isBkr(url) && /\/\d+-ep-[\w-]+\/?$/.test(new URL(url).pathname);
     const script = bkr
-        ? `(${waitForBkrReader.toString()})(${JSON.stringify(url)}, ${scrambledHangul.toString()}, ${bkrPuzzleDisplacement.toString()})`
+        ? `const bkrSymbolAnswer = ${bkrSymbolAnswer.toString()};` +
+          `(${waitForBkrReader.toString()})(${JSON.stringify(url)}, ${scrambledHangul.toString()}, ${bkrPuzzleDisplacement.toString()})`
         : "document.documentElement.outerHTML";
     let shown = await carrier({ op: "window", url, script, delay: bkr ? 0 : 1200 });
     if (shown && shown.pending && window.__noveldb_async) {
@@ -2919,6 +2920,155 @@ function bkrPuzzleDisplacement(image) {
     return pairs.length === 1 ? pairs[0] : null;
 }
 
+async function bkrSymbolAnswer(root) {
+    const bridge = window.__npiaSymbolVision;
+    if (typeof bridge !== "function") return null;
+    const names = ["book", "car", "cat", "cup", "fish", "flower", "house", "key", "moon", "star", "tree", "umbrella"];
+    const aliases = {
+        book:["book","books","\uCC45"], car:["car","cars","\uC790\uB3D9\uCC28"],
+        cat:["cat","cats","\uACE0\uC591\uC774"], cup:["cup","cups","\uCEF5"],
+        fish:["fish","\uBB3C\uACE0\uAE30"], flower:["flower","flowers","\uAF43"],
+        house:["house","houses","\uC9D1"], key:["key","keys","\uC5F4\uC1E0"],
+        moon:["moon","moons","\uB2EC"], star:["star","stars","\uBCC4"],
+        tree:["tree","trees","\uB098\uBB34"], umbrella:["umbrella","umbrellas","\uC6B0\uC0B0"]
+    };
+    const identify = token => {
+        token = token.toLowerCase();
+        return names.find(name => aliases[name].some(word => token === word ||
+            /[\uAC00-\uD7A3]/.test(word) && token.startsWith(word))) || null;
+    };
+    const question = root.querySelector("[data-bk-puzzle-q], #q, p")?.textContent || "";
+    const tokens = part => (part.match(/[A-Za-z]+|[\uAC00-\uD7A3]+/g) || []).map(identify).filter(Boolean);
+    const parts = question.split(/\s*(?:\u2192|->|\u27A1)\s*/);
+    let kind, wanted;
+    if (parts.length > 1) {
+        const choices = parts.map((part, i) => {
+            const found = tokens(part);
+            return i === 0 ? found.at(-1) : found[0];
+        });
+        if (choices.length < 2 || choices.length > 5 || choices.some(item => !item)) return null;
+        kind = "order"; wanted = choices;
+    } else if (/\uCE78|squares?|tiles?|cells?/i.test(question)) {
+        const choices = tokens(question);
+        if (choices.length !== 1) return null;
+        kind = "grid"; wanted = choices;
+    } else return null;
+    const image = root.querySelector("[data-bk-puzzle-tap] img, #im");
+    if (!image?.src?.startsWith("data:image/")) return null;
+    await image.decode();
+    const width = image.naturalWidth, height = image.naturalHeight;
+    if (width < 100 || height < 100 || width > 1000 || height > 1000) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = width; canvas.height = height;
+    const context = canvas.getContext("2d", {willReadFrequently:true});
+    context.drawImage(image, 0, 0);
+    const rgba = context.getImageData(0, 0, width, height).data;
+    let regions = [];
+    if (kind === "grid") {
+        const columns = 3, rows = Math.round(height / (width / columns));
+        if (rows < 2 || rows > 3) return null;
+        for (let row = 0; row < rows; row++) for (let col = 0; col < columns; col++)
+            regions.push([(col + .5) * width / columns, (row + .5) * height / rows,
+                .8 * Math.min(width / columns, height / rows)]);
+    } else {
+        let mask = new Uint8Array(width * height);
+        for (let i = 0; i < mask.length; i++) {
+            const at = i * 4, r = rgba[at], g = rgba[at+1], b = rgba[at+2];
+            mask[i] = Math.min(r,g,b) < 112 || Math.max(r,g,b) - Math.min(r,g,b) > 85 ? 1 : 0;
+        }
+        const morph = (input, size, dilate) => {
+            const integral = new Int32Array((width+1)*(height+1));
+            for (let y=0; y<height; y++) for (let x=0; x<width; x++)
+                integral[(y+1)*(width+1)+x+1] = input[y*width+x] + integral[y*(width+1)+x+1]
+                    + integral[(y+1)*(width+1)+x] - integral[y*(width+1)+x];
+            const out = new Uint8Array(input.length), radius = Math.floor(size/2);
+            for (let y=0; y<height; y++) for (let x=0; x<width; x++) {
+                const left=Math.max(0,x-radius), top=Math.max(0,y-radius);
+                const right=Math.min(width,x+size-radius), bottom=Math.min(height,y+size-radius);
+                const sum=integral[bottom*(width+1)+right]-integral[top*(width+1)+right]
+                    -integral[bottom*(width+1)+left]+integral[top*(width+1)+left];
+                out[y*width+x] = dilate ? +(sum>0) : +(sum===(right-left)*(bottom-top));
+            }
+            return out;
+        };
+        mask=morph(morph(mask,2,false),2,true);
+        mask=morph(morph(mask,7,true),7,false);
+        const seen=new Uint8Array(mask.length), stack=new Int32Array(mask.length);
+        for (let origin=0; origin<mask.length; origin++) {
+            if (!mask[origin] || seen[origin]) continue;
+            let head=0,tail=1; stack[0]=origin; seen[origin]=1;
+            let minX=width,minY=height,maxX=0,maxY=0,sumX=0,sumY=0,area=0;
+            while (head<tail) {
+                const at=stack[head++], x=at%width, y=(at/width)|0;
+                area++;sumX+=x;sumY+=y;
+                minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+                for (let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) {
+                    if (!dx&&!dy) continue;
+                    const xx=x+dx,yy=y+dy;
+                    if(xx<0||yy<0||xx>=width||yy>=height) continue;
+                    const next=yy*width+xx;
+                    if(mask[next]&&!seen[next]) {seen[next]=1;stack[tail++]=next;}
+                }
+            }
+            const w=maxX-minX+1,h=maxY-minY+1;
+            if(w>=18&&w<=85&&h>=15&&h<=85&&area>=150&&area<=2800&&
+                minX>1&&minY>1&&maxX<width-2&&maxY<height-2)
+                regions.push([Math.round(sumX/area),Math.round(sumY/area),80]);
+        }
+        if (regions.length<3||regions.length>7) return null;
+    }
+    const side=224,plane=side*side;
+    const tensor=new Float32Array(regions.length*3*plane);
+    const mean=[.48145466,.4578275,.40821073],std=[.26862954,.26130258,.27577711];
+    const crop=document.createElement("canvas");crop.width=side;crop.height=side;
+    const ctx=crop.getContext("2d",{willReadFrequently:true});ctx.imageSmoothingQuality="high";
+    for(let region=0;region<regions.length;region++) {
+        const [x,y,size]=regions[region];
+        ctx.fillStyle="#000";ctx.fillRect(0,0,side,side);
+        ctx.drawImage(image,x-size/2,y-size/2,size,size,0,0,side,side);
+        const pixels=ctx.getImageData(0,0,side,side).data;
+        for(let p=0;p<plane;p++) for(let channel=0;channel<3;channel++)
+            tensor[region*3*plane+channel*plane+p]=(pixels[p*4+channel]/255-mean[channel])/std[channel];
+    }
+    const bytes=new Uint8Array(tensor.buffer);let encoded="";
+    for(let i=0;i<bytes.length;i+=8192)
+        encoded+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    const reply=await bridge({data:btoa(encoded),count:regions.length});
+    const scores=reply?.scores;
+    if(!Array.isArray(scores)||scores.length!==regions.length||scores.some(row=>!Array.isArray(row)||row.length!==12))
+        return null;
+    let picks=[];
+    if(kind==="order") {
+        const columns=wanted.map(name=>names.indexOf(name));
+        let best=-Infinity,bestPicks=[];
+        const search=(selected,used,total)=>{
+            if(selected.length===columns.length) {if(total>best){best=total;bestPicks=[...selected];}return;}
+            const col=columns[selected.length];
+            for(let i=0;i<regions.length;i++) if(!used.has(i)) {
+                const value=scores[i][col]-.7*(Math.max(...scores[i])-scores[i][col]);
+                selected.push(i);used.add(i);search(selected,used,total+value);
+                selected.pop();used.delete(i);
+            }
+        };
+        search([],new Set(),0);
+        if(bestPicks.length!==wanted.length) return null;
+        for(let j=0;j<bestPicks.length;j++) {
+            const col=columns[j],pick=bestPicks[j];
+            const adjusted=i=>scores[i][col]-.7*(Math.max(...scores[i])-scores[i][col]);
+            if(adjusted(pick)-Math.max(...regions.map((_,i)=>i===pick?-Infinity:adjusted(i)))<.0002) return null;
+        }
+        picks=bestPicks;
+    } else {
+        const column=names.indexOf(wanted[0]),threshold=wanted[0]==="tree"?-.02:.003;
+        picks=regions.map((_,i)=>i).filter(i=>{
+            const margin=scores[i][column]-Math.max(...scores[i].filter((_,j)=>j!==column));
+            return margin>threshold && (wanted[0]!=="tree" || margin>.01 || scores[i][column]>.565);
+        });
+        if(picks.length<1||picks.length>regions.length/2) return null;
+    }
+    return {kind,points:picks.map(i=>regions[i].slice(0,2)),width,height};
+}
+
 async function waitForBkrReader(url, scrambled, displacement) {
     const path = value => decodeURIComponent(new URL(value).pathname).replace(/\/+$/, "");
     const expected = path(url);
@@ -2936,7 +3086,43 @@ async function waitForBkrReader(url, scrambled, displacement) {
         const notice = (document.body?.innerText || "").replace(/\s+/g, " ");
         if (/too many verifications in a short time|\uC9E7\uC740 \uC2DC\uAC04\uC5D0 \uD655\uC778\uC774 \uB108\uBB34 \uB9CE\uC774 \uBC18\uBCF5/i.test(notice))
             return "BKR:429";
-        const puzzleRoot = document.querySelector("[data-bk-puzzle]");
+        const puzzleRoot = document.querySelector("[data-bk-puzzle]") || document.querySelector('main[role="status"]');
+        const symbolImage = puzzleRoot?.querySelector("[data-bk-puzzle-tap] img, #im");
+        if (symbolImage?.src?.startsWith("data:image/")) {
+            const signature = symbolImage.src;
+            if (signature !== attemptedImage) { attemptedImage = signature; submitted = false; }
+            if (!submitted) {
+                try {
+                    const answer = await bkrSymbolAnswer(puzzleRoot);
+                    if (answer) {
+                        if (answer.kind === "grid") {
+                            const cells = [...puzzleRoot.querySelectorAll('button[aria-label^="\uCE78"], .c')];
+                            const rows = Math.round(answer.height / (answer.width / 3));
+                            if (cells.length !== rows * 3) throw Error("grid changed");
+                            for (const [x,y] of answer.points)
+                                cells[Math.min(rows-1,Math.floor(y*rows/answer.height))*3+
+                                    Math.min(2,Math.floor(x*3/answer.width))].click();
+                            const confirm = puzzleRoot.querySelector("#ok") || [...puzzleRoot.querySelectorAll("button")]
+                                .find(button => /\uD655\uC778/.test(button.textContent || ""));
+                            if (!confirm) throw Error("confirmation missing");
+                            confirm.click();
+                        } else {
+                            const tap = puzzleRoot.querySelector("[data-bk-puzzle-tap], #bx");
+                            if (!tap) throw Error("picture changed");
+                            const box = tap.getBoundingClientRect();
+                            for (const [x,y] of answer.points) {
+                                const clientX = box.left+x*box.width/answer.width;
+                                const clientY = box.top+y*box.height/answer.height;
+                                for (const type of ["pointerdown","pointerup","click"])
+                                    tap.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,
+                                        pointerType:"touch",clientX,clientY}));
+                            }
+                        }
+                        submitted = true;
+                    }
+                } catch (error) { /* A changed check is retried when its picture changes. */ }
+            }
+        }
         const handle = document.querySelector('button[aria-label^="\uC870\uAC01 \uBC00\uAE30"]');
         if (puzzleRoot && handle && !handle.disabled) {
             const candidates = [...puzzleRoot.querySelectorAll("img,canvas")].filter(el => {

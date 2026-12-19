@@ -274,6 +274,12 @@ final class WKWebPage: NSObject, WebPageDriving, WKNavigationDelegate {
         ])
     }
 
+    func symbolVision(data: String, count: Int) async -> String? {
+        await Task.detached(priority: .utility) {
+            SymbolVision.shared.score(data: data, count: count)
+        }.value
+    }
+
     func addInitScript(_ source: String) async {
         let script = WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         webView.configuration.userContentController.addUserScript(script)
