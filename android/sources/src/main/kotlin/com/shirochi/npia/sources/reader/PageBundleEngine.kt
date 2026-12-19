@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -162,11 +163,30 @@ internal class PageBundleEngine private constructor(
                     load(page, script, rule, context).label
                 }
             }
-            val data = page.evaluateJson(
-                "const requested = ${ReaderRuntime.jsLiteral(url)}; " +
-                    "const data = JSON.parse(${script.parseBook}); data.pageUrl = data.pageUrl || location.href; return data;",
-            )
-            val payload = ReaderBookPayload.decode(data)
+            val parse = "const requested = ${ReaderRuntime.jsLiteral(url)}; " +
+                "const data = JSON.parse(${script.parseBook}); data.pageUrl = data.pageUrl || location.href; return data;"
+            val domain = "\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com"
+            val host = runCatching { URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+            val retryPicturePage = script === PageScript.GENERIC && (host == domain || host.endsWith(".$domain"))
+            var data: String? = null
+            for (attempt in 0 until (if (retryPicturePage) 3 else 1)) {
+                try {
+                    if (attempt > 0) { delay(1000); loadBundled(page, script) }
+                    val result = page.evaluateJson(parse)
+                    if (retryPicturePage && attempt < 2 && "BKR: incomplete episode list" in result) {
+                        context.logger.log(LogLevel.INFO, "[Reader] Waiting for the hidden book page to finish verification.")
+                        continue
+                    }
+                    data = result
+                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!retryPicturePage || attempt == 2) throw e
+                    context.logger.log(LogLevel.INFO, "[Reader] The hidden book page changed; retrying its episode list.")
+                }
+            }
+            val payload = ReaderBookPayload.decode(data ?: throw SourceException.Parse("The hidden book page did not settle."))
             payload.error?.let { error ->
                 if (payload.noParser == true) throw EngineMissException("${script.title}: $error")
                 throw SourceException.Parse("${script.title}: $error")
