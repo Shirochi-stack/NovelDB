@@ -23871,7 +23871,9 @@ async (items) => {
         const visible = selector => [...document.querySelectorAll(selector)].some(el =>
             el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
         if (/잠시 후 새 그림을 눌러 주십시오/.test(text)) return 'refresh';
-        if (visible('[data-bk-puzzle], button[aria-label^="조각 밀기"]') ||
+        if (visible('[data-bk-puzzle-tap] img, #im') &&
+            (/[→]|순서로|칸을|squares?|tiles?/i.test(text))) return 'symbols';
+        if (visible('[data-bk-puzzle], button[aria-label^="조각 밀기"], #sh') ||
             /조각을\s*오른쪽으로\s*끌어서\s*맞추세요/.test(text)) return 'slider';
         return '';
     }"""
@@ -24075,6 +24077,43 @@ async (items) => {
         if not self._is_bkr(page.url):
             return None
         try:
+            # The document can arrive before its script mounts either the
+            # episode list or the standalone picture check.
+            for _ in range(40):
+                if self._stop_requested:
+                    return None
+                if page.locator('a[href*="-ep-"]').count() or page.evaluate(self._BKR_VERIFICATION):
+                    break
+                page.wait_for_timeout(250)
+            if page.evaluate(self._BKR_VERIFICATION) == 'symbols':
+                self.log('[BKR] Solving the book page picture check in the hidden reader.')
+                for attempt in range(4):
+                    if self._stop_requested:
+                        return None
+                    if page.locator('a[href*="-ep-"]').count():
+                        self.log('[BKR] Book page picture check cleared.')
+                        break
+                    if page.evaluate(self._BKR_VERIFICATION) == 'limited':
+                        self._bkr_rate_limited = True
+                        return None
+                    if page.evaluate(self._BKR_VERIFICATION) == 'symbols':
+                        if self._bkr_try_symbols(page):
+                            self.log('[BKR] Submitted the matched book page symbols.')
+                            for _ in range(30):
+                                try:
+                                    if page.locator('a[href*="-ep-"]').count():
+                                        break
+                                except Exception as exc:
+                                    if 'context was destroyed' not in str(exc).lower():
+                                        raise
+                                page.wait_for_timeout(300)
+                        else:
+                            button = page.locator('#nw').first
+                            if not button.count():
+                                button = page.get_by_role('button', name='새 그림').first
+                            if button.count() and button.is_enabled():
+                                button.click(timeout=1500)
+                                page.wait_for_timeout(500)
             page.wait_for_selector('a[href*="-ep-"]', state='attached', timeout=10000)
             book = page.evaluate(self._BKR_TOC)
             rows = {}
@@ -24273,6 +24312,53 @@ async (items) => {
         handle.press('Enter', timeout=1500)
         return True
 
+    def _bkr_try_symbols(self, target):
+        """Match illustrated symbols and click their actual positions in the hidden page."""
+        import base64
+        from noveldb.core.external.symbol_puzzle import solve
+
+        root = target.locator('[data-bk-puzzle]').first
+        if not root.count() or not root.is_visible():
+            root = target.locator('main[role="status"]').first
+        if not root.count() or not root.is_visible():
+            return False
+        question = root.locator('[data-bk-puzzle-q], #q').first
+        if not question.count():
+            question = root.locator('p').first
+        image = root.locator('[data-bk-puzzle-tap] img, #im').first
+        if not image.count() or not image.is_visible():
+            return False
+        src = image.get_attribute('src') or ''
+        if not src.startswith('data:image/') or ',' not in src:
+            return False
+        answer = solve(base64.b64decode(src.split(',', 1)[1]), question.inner_text())
+        if not answer:
+            return False
+        if answer['kind'] == 'grid':
+            cells = root.locator('button[aria-label^="칸"], .c')
+            columns = round(answer['width'] / (answer['width'] / 3))
+            rows = round(answer['height'] / (answer['width'] / 3))
+            if cells.count() != columns * rows:
+                return False
+            for x, y in answer['points']:
+                index = min(rows - 1, int(y * rows / answer['height'])) * columns + min(
+                    columns - 1, int(x * columns / answer['width']))
+                cells.nth(index).click(timeout=1500)
+            submit = root.locator('#ok').first if root.locator('#ok').count() else root.get_by_role(
+                'button', name='확인').first
+            submit.click(timeout=1500)
+        else:
+            tap = root.locator('[data-bk-puzzle-tap], #bx').first
+            if not tap.count():
+                return False
+            box = tap.bounding_box()
+            if not box:
+                return False
+            for x, y in answer['points']:
+                tap.click(position={'x': x * box['width'] / answer['width'],
+                                    'y': y * box['height'] / answer['height']}, timeout=1500)
+        return True
+
     def _bkr_wait_for_user(self, target, episode, name):
         window = self._bkr_window
         if not window or window.page is not target:
@@ -24284,6 +24370,8 @@ async (items) => {
             refresh_notice = False
             refreshed = 0
             puzzle_attempted = False
+            last_picture = None
+            symbol_submissions = 0
             detection_failures = 0
             submitted_at = 0.0
             while not self._stop_requested and time.monotonic() < deadline:
@@ -24301,24 +24389,53 @@ async (items) => {
                             return True
                         self._bkr_rate_limited = True
                         return False
-                    if state == 'slider':
-                        target.evaluate(self._BKR_KEYBOARD_HELP)
+                    if state in ('slider', 'symbols'):
+                        if state == 'slider':
+                            target.evaluate(self._BKR_KEYBOARD_HELP)
+                        image = target.locator('[data-bk-puzzle-tap] img, #im').first
+                        picture = image.get_attribute('src') if state == 'symbols' and image.count() else None
+                        if state == 'symbols' and picture != last_picture:
+                            last_picture = picture
+                            puzzle_attempted = False
+                            submitted_at = 0.0
+                        if state == 'symbols' and not puzzle_attempted and symbol_submissions >= 3:
+                            self.abort_reason = 'The reader rejected three matched picture checks.'
+                            return False
                         handle = target.locator('button[aria-label^="조각 밀기"]').first
-                        if not puzzle_attempted and handle.count() and handle.is_enabled():
+                        ready = state == 'symbols' or (handle.count() and handle.is_enabled())
+                        if not puzzle_attempted and ready:
                             try:
-                                if self._bkr_try_puzzle(target):
+                                solved = (self._bkr_try_symbols(target) if state == 'symbols'
+                                          else self._bkr_try_puzzle(target))
+                                if solved:
                                     puzzle_attempted = True
                                     submitted_at = time.monotonic()
-                                    self.log('[BKR] Submitted the matched puzzle position.')
+                                    if state == 'symbols':
+                                        symbol_submissions += 1
+                                    self.log('[BKR] Submitted the matched picture symbols.' if state == 'symbols'
+                                             else '[BKR] Submitted the matched puzzle position.')
                                 else:
                                     detection_failures += 1
                             except Exception as exc:
                                 detection_failures += 1
-                                self.log(f'[BKR] Automatic puzzle position unavailable: {exc}')
+                                self.log(f'[BKR] Automatic picture check unavailable: {exc}')
                             if detection_failures >= 3:
-                                self.abort_reason = 'Could not match the reader puzzle image.'
+                                self.abort_reason = 'Could not match the reader picture check.'
                                 return False
-                        if submitted_at and time.monotonic() - submitted_at > 15:
+                        if state == 'symbols' and (not puzzle_attempted or
+                                submitted_at and time.monotonic() - submitted_at > 12):
+                            button = target.locator('#nw').first if target.locator('#nw').count() else target.get_by_role(
+                                'button', name='새 그림').first
+                            if button.count() and button.is_enabled() and refreshed < 3:
+                                button.click(timeout=1500)
+                                refreshed += 1
+                                puzzle_attempted = True
+                                submitted_at = 0.0
+                                self.log('[BKR] Requested another picture check.')
+                            elif refreshed >= 3:
+                                self.abort_reason = 'The reader picture check could not be matched after three new images.'
+                                return False
+                        elif submitted_at and time.monotonic() - submitted_at > 15:
                             self.abort_reason = 'The reader did not accept the puzzle position.'
                             return False
                     else:

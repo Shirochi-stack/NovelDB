@@ -81,6 +81,8 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules  # no
 datas += collect_data_files("fanficfare")  # defaults.ini and the adapters' data
 if VARIANT.playwright:
     datas += collect_data_files("rapidocr_onnxruntime")  # bundled map-label models
+    for name in ("reader_symbols.onnx", "reader_symbols.npz", "reader_symbols.LICENSE"):
+        datas.append((here("assets", name), "assets"))
     for name in ("ko_rec.onnx", "ko_dict.txt", "NOTICE.md"):
         datas.append((here("assets", "ocr", name), os.path.join("assets", "ocr")))
 # gallery-dl loads its extractors by name: all of them (and the standard modules they use) go in.
