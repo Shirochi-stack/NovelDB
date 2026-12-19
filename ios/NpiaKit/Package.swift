@@ -19,6 +19,7 @@ let package = Package(
         .package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.19"),
         .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.7.0"),
         .package(url: "https://github.com/SDWebImage/libwebp-Xcode.git", exact: "1.5.0"),
+        .package(url: "https://github.com/w20labs/onnxruntime-swift-package-manager", exact: "1.24.2"),
     ],
     targets: [
         // Models, settings, secrets, and the protocols every other module implements.
@@ -27,7 +28,8 @@ let package = Package(
         .target(name: "NpiaNet", dependencies: ["NpiaCore"]),
         // Offscreen WKWebView pages that replace the desktop Playwright/CDP driver.
         // The catalog bridge and page translator scripts ship as resources (Resources/).
-        .target(name: "NpiaWebEngine", dependencies: ["NpiaCore"], resources: [.copy("Resources")]),
+        .target(name: "NpiaWebEngine", dependencies: ["NpiaCore", .product(name: "onnxruntime", package: "onnxruntime-swift-package-manager")],
+                resources: [.copy("Resources")]),
         // Image recompression: ImageIO decode, JPEG/PNG/GIF encode, libwebp for WebP.
         .target(name: "NpiaImages", dependencies: ["NpiaCore", .product(name: "libwebp", package: "libwebp-Xcode")]),
         // EPUB, TXT, and PDF writers.

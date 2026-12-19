@@ -72,9 +72,16 @@ internal object WebToEpubTransport {
             val host = hostOf(url).lowercase().trimEnd('.')
             val domain = "\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com"
             if (host == domain || host.endsWith(".$domain")) {
-                val agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 " +
-                    "(KHTML, like Gecko) Version/18.5 Safari/605.1.15"
+                val agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                 page.emulateDesktop(agent, 1280, 800)
+                page.exposeTransport { raw ->
+                    val item = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                    if (item?.string("op") != "symbolVision") error("invalid picture request")
+                    else page.symbolVision(item.string("data").orEmpty(), item.string("count")?.toIntOrNull() ?: 0)
+                        ?: error("picture model unavailable")
+                }
+                page.addInitScript("window.__npiaSymbolVision = request => window.__npia_gm_xmlhttp_request({...request,op:'symbolVision'});")
                 // WebView still sends Android client hints with a custom user agent.
                 // Load just the episode document via the shared cookie-aware client.
                 val episode = java.net.URI(url)

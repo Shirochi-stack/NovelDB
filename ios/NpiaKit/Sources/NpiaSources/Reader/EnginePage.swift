@@ -44,6 +44,18 @@ actor EnginePage {
             await opened.addMessageHandler(Self.transportName) { json in
                 await EngineTransport.handle(json, http: http, web: web)
             }
+            let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) ?? ""
+            let domain = "\u{62}\u{6f}\u{6f}\u{6b}\u{6b}\u{6f}\u{72}.com"
+            if host == domain || host.hasSuffix("." + domain) {
+                await opened.emulateDesktop(userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15", width: 1280, height: 800)
+                await opened.addMessageHandler("npiaSymbolVision") { raw in
+                    guard let request = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+                          let data = request["data"] as? String, let count = request["count"] as? Int
+                    else { return "{}" }
+                    return await opened.symbolVision(data: data, count: count) ?? "{}"
+                }
+                await opened.addMainFrameInitScript("window.__npiaSymbolVision = async request => JSON.parse(await window.webkit.messageHandlers.npiaSymbolVision.postMessage(JSON.stringify(request)));")
+            }
             do {
                 do {
                     try await opened.load(url, until: .domContentLoaded, timeout: Self.loadTimeout)
@@ -170,6 +182,13 @@ enum EngineTransport {
             let domain = "\u{62}\u{6f}\u{6f}\u{6b}\u{6b}\u{6f}\u{72}.com"
             if host == domain || host.hasSuffix("." + domain) {
                 await page.emulateDesktop(userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15", width: 1280, height: 800)
+                await page.addMessageHandler("npiaSymbolVision") { raw in
+                    guard let request = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+                          let data = request["data"] as? String, let count = request["count"] as? Int
+                    else { return "{}" }
+                    return await page.symbolVision(data: data, count: count) ?? "{}"
+                }
+                await page.addMainFrameInitScript("window.__npiaSymbolVision = async request => JSON.parse(await window.webkit.messageHandlers.npiaSymbolVision.postMessage(JSON.stringify(request)));")
             }
             if let preload = object["preload"] as? String, !preload.isEmpty { await page.addInitScript(preload) }
             try await page.load(url, until: .domContentLoaded, timeout: 25)

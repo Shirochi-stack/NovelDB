@@ -123,6 +123,10 @@ internal class AndroidWebPage(
 ) : WebPageDriving {
     override val minimumWaitSeconds: Double get() = pageLoadSeconds().toDouble()
 
+    override suspend fun symbolVision(data: String, count: Int): String? = withContext(Dispatchers.Default) {
+        runCatching { SymbolVision.score(webView.context, data, count) }.getOrNull()
+    }
+
     override suspend fun pictureSnapshot(): String? {
         val bitmap = withContext(Dispatchers.Main) {
             val width = webView.width.coerceAtLeast(1)
@@ -381,6 +385,8 @@ internal class AndroidWebPage(
         results.values.forEach { it.cancel() }
         results.clear()
         transportScope.cancel()
+        transport = null
+        transportScript = null
         webView.stopLoading()
         HiddenHost.detach(webView)
         webView.removeJavascriptInterface(ScriptBridge.BRIDGE_NAME)

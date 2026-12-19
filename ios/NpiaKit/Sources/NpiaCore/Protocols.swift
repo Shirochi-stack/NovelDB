@@ -102,6 +102,8 @@ public protocol WebPageDriving: Sendable {
     func html() async throws -> String
     /// A private bitmap and recognized text for a picture check in this page, if available.
     func pictureSnapshot() async -> Data?
+    /// Scores preprocessed illustrated check images with the bundled reader model.
+    func symbolVision(data: String, count: Int) async -> String?
     func close() async
 }
 
@@ -109,6 +111,8 @@ public extension WebPageDriving {
     var minimumWait: TimeInterval { 0 }
 
     func pictureSnapshot() async -> Data? { nil }
+
+    func symbolVision(data: String, count: Int) async -> String? { nil }
 
     func addMessageHandler(_ name: String, handler: @escaping @Sendable (String) async -> String) async {}
 

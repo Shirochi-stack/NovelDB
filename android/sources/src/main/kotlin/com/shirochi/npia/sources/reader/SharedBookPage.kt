@@ -10,6 +10,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /**
  * The web view page of one book, loaded once for every script engine that needs a real page (the
@@ -34,8 +36,23 @@ internal class SharedBookPage(private val url: String, private val context: Sour
         try {
             val opened = context.web.newPage(ReaderWebFallback.PROFILE)
             try {
+                val host = runCatching { java.net.URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+                val domain = "\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com"
+                val picturePage = host == domain || host.endsWith(".$domain")
+                if (picturePage) {
+                    opened.emulateDesktop("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", 1280, 800)
+                }
                 // Lets WebToEpub fetch sites the page cannot (CORS) through the app's HTTP client.
-                opened.exposeTransport { request -> WebToEpubTransport.handle(request, context.http, context.web) }
+                opened.exposeTransport { request ->
+                    val item = runCatching { Json.parseToJsonElement(request) as? JsonObject }.getOrNull()
+                    if (picturePage && item?.string("op") == "symbolVision")
+                        opened.symbolVision(item.string("data").orEmpty(), item.string("count")?.toIntOrNull() ?: 0) ?: "{}"
+                    else WebToEpubTransport.handle(request, context.http, context.web)
+                }
+                if (picturePage) opened.addInitScript(
+                    "window.__npiaSymbolVision = request => window.__npia_gm_xmlhttp_request({...request,op:'symbolVision'});"
+                )
                 try {
                     opened.load(url, WebLoadState.DOM_CONTENT_LOADED, LOAD_SECONDS)
                 } catch (e: WebLoadTimeoutException) {

@@ -110,12 +110,37 @@ final class PageScriptSession: @unchecked Sendable {
             try await injectBundled(script, into: page)
             label = "built in"
         }
-        let data = try await evaluate(page, script, """
+        let parse = """
         const requested = \(ReaderWebFallback.jsonLiteral(url.absoluteString));
         const data = JSON.parse(\(script.parseBook));
         data.pageUrl = data.pageUrl || location.href;
         return data;
-        """)
+        """
+        let domain = "\u{62}\u{6f}\u{6f}\u{6b}\u{6b}\u{6f}\u{72}.com"
+        let host = url.host?.lowercased() ?? ""
+        let retryPicturePage = script.resource?.name == "generic-lib" && (host == domain || host.hasSuffix("." + domain))
+        var data: Data?
+        var lastError: Error?
+        for attempt in 0..<(retryPicturePage ? 3 : 1) {
+            do {
+                if attempt > 0 {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    try await injectBundled(script, into: page)
+                }
+                let result = try await evaluate(page, script, parse)
+                if retryPicturePage && attempt < 2 && String(decoding: result, as: UTF8.self).contains("BKR: incomplete episode list") {
+                    context.logger.log(.info, "[Reader] Waiting for the hidden book page to finish verification.")
+                    continue
+                }
+                data = result
+                break
+            } catch {
+                lastError = error
+                if !retryPicturePage || attempt == 2 { throw error }
+                context.logger.log(.info, "[Reader] The hidden book page changed; retrying its episode list.")
+            }
+        }
+        guard let data else { throw lastError ?? SourceError.parse("The hidden book page did not settle.") }
         if let failure = try? JSONDecoder().decode(Failure.self, from: data), let message = failure.error {
             if failure.noParser == true { throw EngineNoMatch(message: message) }
             throw SourceError.parse("\(script.title): \(message)")
@@ -123,6 +148,7 @@ final class PageScriptSession: @unchecked Sendable {
         let payload = try ReaderBookPayload.decode(String(decoding: data, as: UTF8.self))
         let current = await page.currentURL() ?? url
         context.logger.log(.info, "[Reader] \(script.title) (\(label)), \(payload.chapters.count) chapters")
+        for warning in payload.warnings ?? [] { context.logger.log(.info, "[Reader] \(warning)") }
         return (payload, PageScriptSession(owner: shared, page: page, pageURL: current, script: script, label: label))
     }
 
