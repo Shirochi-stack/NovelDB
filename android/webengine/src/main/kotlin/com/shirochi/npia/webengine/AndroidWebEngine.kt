@@ -385,6 +385,8 @@ internal class AndroidWebPage(
         results.values.forEach { it.cancel() }
         results.clear()
         transportScope.cancel()
+        transport = null
+        transportScript = null
         webView.stopLoading()
         HiddenHost.detach(webView)
         webView.removeJavascriptInterface(ScriptBridge.BRIDGE_NAME)
