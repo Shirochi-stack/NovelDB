@@ -7,6 +7,7 @@ import ai.onnxruntime.OrtSession
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Base64
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -57,7 +58,7 @@ internal object SymbolVision {
                             text += value * reference[category * DIM + dimension]
                             center += value * reference[(CLASSES + category) * DIM + dimension]
                         }
-                        add((text + center) * .5f)
+                        add(JsonPrimitive((text + center) * .5f))
                     }
                 })
             }
