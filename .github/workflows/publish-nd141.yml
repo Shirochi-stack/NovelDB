@@ -55,15 +55,15 @@ jobs:
               echo 'ND141 is already published.'
               exit 0
             fi
-            if [ "$target" != 09a67fe8b9c781bdd2cf172d57b57594bf311348 ]; then
+            if [ "$target" != 29ac7dc6c7fcecda5be88d822ae849f84ee8ec99 ]; then
               echo "::error::Release target changed to $target."
               exit 1
             fi
 
-            mobile=$(gh_retry run view 50516288687 --repo "$REPO" --json conclusion --jq .conclusion)
-            windows=$(gh_retry run view 50516297045 --repo "$REPO" --json conclusion --jq .conclusion)
-            linux=$(gh_retry run view 50516301047 --repo "$REPO" --json conclusion --jq .conclusion)
-            macos=$(gh_retry run view 50516304327 --repo "$REPO" --json conclusion --jq .conclusion)
+            mobile=$(gh_retry run view 50517539060 --repo "$REPO" --json conclusion --jq .conclusion)
+            windows=$(gh_retry run view 50517548482 --repo "$REPO" --json conclusion --jq .conclusion)
+            linux=$(gh_retry run view 50517552866 --repo "$REPO" --json conclusion --jq .conclusion)
+            macos=$(gh_retry run view 50517556875 --repo "$REPO" --json conclusion --jq .conclusion)
             for result in "$mobile" "$windows" "$linux" "$macos"; do
               if [ -n "$result" ] && [ "$result" != success ] && [ "$result" != null ]; then
                 echo "::error::A release build ended with $result."
