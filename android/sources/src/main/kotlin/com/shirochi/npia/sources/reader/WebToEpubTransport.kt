@@ -72,8 +72,8 @@ internal object WebToEpubTransport {
             val host = hostOf(url).lowercase().trimEnd('.')
             val domain = "\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com"
             if (host == domain || host.endsWith(".$domain")) {
-                val agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 " +
-                    "(KHTML, like Gecko) Version/18.5 Safari/605.1.15"
+                val agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                 page.emulateDesktop(agent, 1280, 800)
                 page.exposeTransport { raw ->
                     val item = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()

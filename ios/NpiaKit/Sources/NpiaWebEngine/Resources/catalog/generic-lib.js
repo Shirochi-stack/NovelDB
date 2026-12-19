@@ -118,6 +118,7 @@ async function renderedPage(url) {
     const bkr = isBkr(url) && /\/\d+-ep-[\w-]+\/?$/.test(new URL(url).pathname);
     const script = bkr
         ? `const bkrSymbolAnswer = ${bkrSymbolAnswer.toString()};` +
+          `const bkrSubmitSymbols = ${bkrSubmitSymbols.toString()};` +
           `(${waitForBkrReader.toString()})(${JSON.stringify(url)}, ${scrambledHangul.toString()}, ${bkrPuzzleDisplacement.toString()})`
         : "document.documentElement.outerHTML";
     let shown = await carrier({ op: "window", url, script, delay: bkr ? 0 : 1200 });
@@ -2792,6 +2793,25 @@ async function bkrBook(active) {
             }
             return '';
         };
+    let attemptedPicture = "", refreshedPicture = 0, matchedPicture = false;
+    for (let attempt = 0; attempt < 120 && active(); attempt++) {
+        if (read().chapters.length) break;
+        const root = document.querySelector("[data-bk-puzzle]") || document.querySelector('main[role="status"]');
+        const image = root?.querySelector("[data-bk-puzzle-tap] img, #im");
+        if (image?.src?.startsWith("data:image/") && image.src !== attemptedPicture) {
+            attemptedPicture = image.src;
+            try {
+                const answer = await bkrSymbolAnswer(root);
+                if (answer && bkrSubmitSymbols(root, answer)) matchedPicture = true;
+                else if (refreshedPicture < 3) {
+                    const refresh = [...root.querySelectorAll("button")].find(button =>
+                        /\uC0C8 \uADF8\uB9BC|New picture/i.test(button.textContent || ""));
+                    if (refresh) { refresh.click(); refreshedPicture++; }
+                }
+            } catch (error) { /* Leave a changed picture for the next pass. */ }
+        }
+        await new Promise(resolve => setTimeout(resolve, 250));
+    }
     const rows = new Map();
     let data = read();
     let stalls = 0;
@@ -2819,7 +2839,8 @@ async function bkrBook(active) {
     const bookUrl = location.href;
     return {api:GEN_API, engine:"generic", ruleName:"BKR", bookUrl, pageUrl:bookUrl,
         bookname:data.bookname, author:data.author, language:"ko", coverUrl:data.coverUrl || null,
-        chapterCount:chapters.length, chapters:chapters.map((c, i) => ({...c, bookUrl, number:i+1})), warnings:[]};
+        chapterCount:chapters.length, chapters:chapters.map((c, i) => ({...c, bookUrl, number:i+1})),
+        warnings:matchedPicture ? ["Reader picture check cleared in the hidden page."] : []};
 }
 
 // Runs inside the native WebView. The initial HTML can contain a placeholder
@@ -2871,6 +2892,33 @@ function bkrPuzzleDisplacement(image) {
             pairs.push(Math.round((hole.left + hole.right - piece.left - piece.right) / 2));
     }
     return pairs.length === 1 ? pairs[0] : null;
+}
+
+function bkrSubmitSymbols(root, answer) {
+    if (answer.kind === "grid") {
+        const cells = [...root.querySelectorAll('button[aria-label^="\uCE78"], .c')];
+        const rows = Math.round(answer.height / (answer.width / 3));
+        if (cells.length !== rows * 3) return false;
+        for (const [x,y] of answer.points)
+            cells[Math.min(rows-1,Math.floor(y*rows/answer.height))*3+
+                Math.min(2,Math.floor(x*3/answer.width))].click();
+        const confirm = root.querySelector("#ok") || [...root.querySelectorAll("button")]
+            .find(button => /\uD655\uC778/.test(button.textContent || ""));
+        if (!confirm) return false;
+        confirm.click();
+    } else {
+        const tap = root.querySelector("[data-bk-puzzle-tap], #bx");
+        if (!tap) return false;
+        const box = tap.getBoundingClientRect();
+        for (const [x,y] of answer.points) {
+            const clientX = box.left+x*box.width/answer.width;
+            const clientY = box.top+y*box.height/answer.height;
+            for (const type of ["pointerdown","pointerup","click"])
+                tap.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,
+                    pointerType:"touch",clientX,clientY}));
+        }
+    }
+    return true;
 }
 
 async function bkrSymbolAnswer(root) {
@@ -3047,32 +3095,7 @@ async function waitForBkrReader(url, scrambled, displacement) {
             if (!submitted) {
                 try {
                     const answer = await bkrSymbolAnswer(puzzleRoot);
-                    if (answer) {
-                        if (answer.kind === "grid") {
-                            const cells = [...puzzleRoot.querySelectorAll('button[aria-label^="\uCE78"], .c')];
-                            const rows = Math.round(answer.height / (answer.width / 3));
-                            if (cells.length !== rows * 3) throw Error("grid changed");
-                            for (const [x,y] of answer.points)
-                                cells[Math.min(rows-1,Math.floor(y*rows/answer.height))*3+
-                                    Math.min(2,Math.floor(x*3/answer.width))].click();
-                            const confirm = puzzleRoot.querySelector("#ok") || [...puzzleRoot.querySelectorAll("button")]
-                                .find(button => /\uD655\uC778/.test(button.textContent || ""));
-                            if (!confirm) throw Error("confirmation missing");
-                            confirm.click();
-                        } else {
-                            const tap = puzzleRoot.querySelector("[data-bk-puzzle-tap], #bx");
-                            if (!tap) throw Error("picture changed");
-                            const box = tap.getBoundingClientRect();
-                            for (const [x,y] of answer.points) {
-                                const clientX = box.left+x*box.width/answer.width;
-                                const clientY = box.top+y*box.height/answer.height;
-                                for (const type of ["pointerdown","pointerup","click"])
-                                    tap.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,
-                                        pointerType:"touch",clientX,clientY}));
-                            }
-                        }
-                        submitted = true;
-                    }
+                    if (answer) submitted = bkrSubmitSymbols(puzzleRoot, answer);
                 } catch (error) { /* A changed check is retried when its picture changes. */ }
             }
         }

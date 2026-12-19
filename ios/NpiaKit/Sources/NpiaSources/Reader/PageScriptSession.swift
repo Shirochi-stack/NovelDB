@@ -123,6 +123,7 @@ final class PageScriptSession: @unchecked Sendable {
         let payload = try ReaderBookPayload.decode(String(decoding: data, as: UTF8.self))
         let current = await page.currentURL() ?? url
         context.logger.log(.info, "[Reader] \(script.title) (\(label)), \(payload.chapters.count) chapters")
+        for warning in payload.warnings ?? [] { context.logger.log(.info, "[Reader] \(warning)") }
         return (payload, PageScriptSession(owner: shared, page: page, pageURL: current, script: script, label: label))
     }
 
