@@ -1,9 +1,6 @@
 name: Publish ND141
 
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/publish-nd141.yml']
   workflow_dispatch:
 
 permissions:
