@@ -87,3 +87,17 @@ def test_the_appdir_is_opened_to_every_user(tmp_path):
     assert locales.stat().st_mode & 0o777 == 0o755
     assert (locales / "en-US.pak").stat().st_mode & 0o777 == 0o644
     assert (tmp_path / "AppDir" / "run").stat().st_mode & 0o777 == 0o755
+
+
+def test_unused_qt_modules_are_dropped_and_needed_ones_kept():
+    from desktop_build.variants import qt_unused
+
+    for path in ("PySide6/Qt6Quick3DXr.dll", "PySide6/Qt/lib/libQt6Charts.so.6", "PySide6/Qt6Test.dll",
+                 "PySide6/Qt/lib/QtGraphs.framework/Versions/A/QtGraphs", "PySide6/plugins/qmltooling/qmldbg_tcp.dll",
+                 "PySide6/Qt6QuickControls2Material.dll"):
+        assert qt_unused(path), path
+    for path in ("PySide6/Qt6Core.dll", "PySide6/Qt6Quick.dll", "PySide6/Qt6Qml.dll", "PySide6/Qt6QmlModels.dll",
+                 "PySide6/Qt6WebEngineCore.dll", "PySide6/QtWebEngineProcess.exe", "PySide6/Qt/lib/libQt6Svg.so.6",
+                 "PySide6/Qt/lib/QtWebChannel.framework/Versions/A/QtWebChannel", "PySide6/QtTest.pyd",
+                 "PySide6/translations/qtbase_ko.qm", "PySide6/plugins/imageformats/qtiff.dll"):
+        assert not qt_unused(path), path

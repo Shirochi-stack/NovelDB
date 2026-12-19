@@ -145,7 +145,7 @@ def _check_browser() -> dict:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
+        browser = pw.chromium.launch(channel="chromium", headless=True)
         page = browser.new_page()
         page.set_content(SMOKE_HTML)
         title = page.title()

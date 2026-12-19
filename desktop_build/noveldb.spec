@@ -15,7 +15,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import app_version
-from desktop_build.variants import VARIANTS, WEBENGINE_DROP, WEBENGINE_LOCALES
+from desktop_build.variants import OPENCV_UNUSED, VARIANTS, WEBENGINE_DROP, WEBENGINE_LOCALES, qt_unused
 
 VARIANT = VARIANTS[os.environ.get("NOVELDB_VARIANT", "full")]
 MODE = os.environ.get("NOVELDB_MODE", "onefile" if sys.platform == "win32" else "onedir")
@@ -80,7 +80,8 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules  # no
 
 datas += collect_data_files("fanficfare")  # defaults.ini and the adapters' data
 if VARIANT.playwright:
-    datas += collect_data_files("rapidocr_onnxruntime")  # bundled map-label models
+    # rapidocr's config only: its Chinese models download on first use (noveldb/core/ocr_models.py).
+    datas += collect_data_files("rapidocr_onnxruntime", excludes=["**/*.onnx"])
     for name in ("reader_symbols.onnx", "reader_symbols.npz", "reader_symbols.LICENSE"):
         datas.append((here("assets", name), "assets"))
     for name in ("ko_rec.onnx", "ko_dict.txt", "NOTICE.md"):
@@ -172,10 +173,11 @@ if VARIANT.playwright:
     browsers = os.environ.get("NOVELDB_PW_BROWSERS", "")
     if not browsers or not os.path.isdir(browsers):
         raise SystemExit("Full builds need NOVELDB_PW_BROWSERS (run scripts/build_desktop.py).")
-    revisions = [entry for entry in os.listdir(browsers) if entry.startswith(("chromium-", "chromium_headless_shell-"))]
-    for prefix in ("chromium-", "chromium_headless_shell-"):
-        if not any(entry.startswith(prefix) for entry in revisions):
-            raise SystemExit(f"Missing Playwright browser {prefix}* in {browsers}")
+    # Only the full Chromium: headless launches use it too (channel="chromium"), so the separate
+    # headless shell (about 110 MB) is not bundled.
+    revisions = [entry for entry in os.listdir(browsers) if entry.startswith("chromium-")]
+    if not revisions:
+        raise SystemExit(f"Missing Playwright browser chromium-* in {browsers}")
     for entry in revisions:
         for root, _dirs, files in os.walk(os.path.join(browsers, entry)):
             for name in files:
@@ -209,6 +211,10 @@ def _keep(entry):
     if IS_LINUX and os.path.basename(dest) in LINUX_SYSTEM_LIBS:
         return False
     if any(token in dest for token in WEBENGINE_DROP):
+        return False
+    if "pyside6/" in dest.lower() and qt_unused(dest):  # 3D, Charts, Quick Controls, ...
+        return False
+    if os.path.basename(dest).lower().startswith(OPENCV_UNUSED):
         return False
     if "qtwebengine_locales/" in dest:
         return os.path.splitext(os.path.basename(dest))[0] in WEBENGINE_LOCALES

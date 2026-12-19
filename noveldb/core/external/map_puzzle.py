@@ -9,6 +9,8 @@ from math import cos, sin, tau
 import numpy as np
 from PIL import Image
 
+from noveldb.core import ocr_models
+
 
 _reader = None
 _ko_reader = None
@@ -20,11 +22,13 @@ def _korean_ocr(detect=True):
         from rapidocr_onnxruntime import RapidOCR
 
         folder = Path(__file__).resolve().parents[3] / 'assets' / 'ocr'
+        # Detection and angle models are the Chinese set, downloaded on first use.
+        models = dict(ocr_models.ensure_models(),
+                      rec_model_path=str(folder / 'ko_rec.onnx'),
+                      rec_keys_path=str(folder / 'ko_dict.txt'))
         _ko_reader = (
-            RapidOCR(rec_model_path=str(folder / 'ko_rec.onnx'),
-                     rec_keys_path=str(folder / 'ko_dict.txt')),
-            RapidOCR(use_det=False, rec_model_path=str(folder / 'ko_rec.onnx'),
-                     rec_keys_path=str(folder / 'ko_dict.txt')),
+            RapidOCR(**models),
+            RapidOCR(use_det=False, **models),
         )
     return _ko_reader[0 if detect else 1]
 
@@ -160,7 +164,7 @@ def _ocr():
     if _reader is None:
         from rapidocr_onnxruntime import RapidOCR
 
-        _reader = RapidOCR()
+        _reader = RapidOCR(**ocr_models.ensure_models())
     return _reader
 
 

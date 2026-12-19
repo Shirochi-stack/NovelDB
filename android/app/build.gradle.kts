@@ -25,6 +25,9 @@ android {
         applicationId = "com.shirochi.npiamobile"
         minSdk = 26
         targetSdk = 35
+        // Phones (arm64, older armv7) and x86_64 emulators. 32-bit x86 only ran on old emulators,
+        // and its copies of the native OCR libraries added about 40 MB to the APK.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         if (noveldbBuild > 0) {
             // Unix minutes: always larger than the run-number codes of earlier builds, and an Int until the year 6000.
             versionCode = (noveldbBuild / 60).toInt()

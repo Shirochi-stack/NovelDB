@@ -53,6 +53,45 @@ WEBENGINE_HIDDEN = ("PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "Py
 WEBENGINE_DROP = ("qtwebengine_devtools_resources", "qtwebengine_resources_debug", ".debug", ".pdb")
 WEBENGINE_LOCALES = ("en-US", "en-GB", "ko", "ja", "zh-CN", "zh-TW")
 
+# Qt libraries the QML plugin hooks drag in but nothing the app loads links to (checked against the
+# imports of every bundled PySide6 module, plugin and QtWebEngineProcess). Matched on the module
+# name without "Qt6"/"Qt"/"lib" and the file extension, e.g. Qt6Quick3DXr.dll, libQt6Charts.so.6,
+# QtGraphs.framework. Exact names, or prefixes ending in "*".
+QT_UNUSED = (
+    "3d*", "quick3d*", "quickcontrols2*", "quickdialogs2*", "quicktemplates2", "quickeffects",
+    "quicklayouts", "quickparticles", "quickshapes", "quicktest", "quicktimeline*", "quickvectorimage*",
+    "labs*", "charts*", "datavisualization*", "graphs*", "location", "multimedia*", "sensors*",
+    "spatialaudio", "texttospeech", "scxml*", "statemachine*", "remoteobjects*", "virtualkeyboard*",
+    "shadertools", "pdfquick", "positioningquick", "webenginequick*", "webchannelquick", "webview*",
+    "qmlcore", "qmllocalstorage", "qmlnetwork", "qmlxmllistmodel", "sql", "test", "websockets",
+    "concurrent", "openglwidgets",
+)
+# Plugins nothing uses: the QML debugger and the on-screen keyboard (which loads Qt Quick).
+QT_UNUSED_PLUGINS = ("plugins/qmltooling/", "plugins/platforminputcontexts/qtvirtualkeyboardplugin")
+# OpenCV's video-file backend (Windows, about 26 MB): only the image functions are used.
+OPENCV_UNUSED = ("opencv_videoio_ffmpeg",)
+
+
+def qt_unused(dest: str) -> bool:
+    """True for a bundled file that belongs to a Qt module in QT_UNUSED or an unused plugin."""
+    import os
+    import re
+
+    path = dest.replace("\\", "/").lower()
+    if any(token in path for token in QT_UNUSED_PLUGINS):
+        return True
+    names = [part[:-len(".framework")] for part in path.split("/") if part.endswith(".framework")]
+    names.append(os.path.basename(path))
+    for name in names:
+        match = re.match(r"^(?:lib)?qt6?([a-z0-9]+?)(?:\.dll|\.so(?:\.\d+)*|\.\d+\.dylib|\.dylib|\.framework)?$", name)
+        if not match or name.startswith(("qtwebengineprocess",)):
+            continue
+        module = match.group(1)
+        for rule in QT_UNUSED:
+            if module == rule or (rule.endswith("*") and module.startswith(rule[:-1])):
+                return True
+    return False
+
 
 @dataclass(frozen=True)
 class Variant:

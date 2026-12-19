@@ -4915,6 +4915,8 @@ class ExternalScraper(SiteEnginesMixin):
             self._playwright = sync_playwright().start()
         self._context = self._playwright.chromium.launch_persistent_context(
             user_data_dir,
+            # The bundled full Chromium in its new headless mode (no separate headless shell).
+            channel="chromium",
             headless=True,
             args=[
                 '--disable-web-security',       # Allow cross-origin fetches
@@ -4942,7 +4944,7 @@ class ExternalScraper(SiteEnginesMixin):
         """
         if ExternalScraper._HEADLESS_USER_AGENT is None:
             try:
-                browser = self._playwright.chromium.launch(headless=True)
+                browser = self._playwright.chromium.launch(channel="chromium", headless=True)
                 try:
                     major = browser.version.split('.')[0]
                 finally:
@@ -6894,6 +6896,7 @@ Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
                 self._context = (
                     self._playwright.chromium.launch_persistent_context(
                         qdn_user_data_dir,
+                        channel="chromium",
                         **qdn_context_options,
                     )
                 )

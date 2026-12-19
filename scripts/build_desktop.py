@@ -51,8 +51,9 @@ def _revision(name: str) -> int:
 def prepare_browsers(folder: Path) -> Path:
     """Install Chromium into an isolated folder and keep only the newest revision of each."""
     env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=str(folder))
-    run([sys.executable, "-m", "playwright", "install", "chromium"], env=env)
-    for prefix in ("chromium-", "chromium_headless_shell-"):
+    # --no-shell: headless launches use the full build (channel="chromium"), not the headless shell.
+    run([sys.executable, "-m", "playwright", "install", "--no-shell", "chromium"], env=env)
+    for prefix in ("chromium-",):
         found = sorted((p for p in folder.iterdir() if p.is_dir() and p.name.startswith(prefix)),
                        key=lambda p: _revision(p.name))
         if not found:
@@ -60,8 +61,8 @@ def prepare_browsers(folder: Path) -> Path:
         for old in found[:-1]:
             log(f"removing old browser revision {old.name}")
             shutil.rmtree(old, ignore_errors=True)
-    for extra in folder.iterdir():  # ffmpeg, firefox, webkit: not used
-        if extra.is_dir() and not extra.name.startswith(("chromium-", "chromium_headless_shell-")):
+    for extra in folder.iterdir():  # the headless shell, ffmpeg, firefox, webkit: not used
+        if extra.is_dir() and not extra.name.startswith("chromium-"):
             shutil.rmtree(extra, ignore_errors=True)
     if sys.platform == "darwin":
         # PyInstaller re-signs what it bundles; Google's nested signatures break that.
