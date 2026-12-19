@@ -168,12 +168,6 @@ jobs:
           esac
           python -m pip install -r "$reqs" -r requirements-build.txt
           python -m pip list | grep -Ei 'pyside6|playwright|pyinstaller|weasyprint' || true
-      - name: Cache Playwright Chromium
-        if: matrix.variant == 'full'
-        uses: actions/cache@v4
-        with:
-          path: build/ms-playwright
-          key: pw-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('requirements-full.txt') }}
       - name: Configure Google Drive sign-in
         shell: bash
         env:

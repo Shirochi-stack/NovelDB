@@ -1,6 +1,6 @@
 """What each desktop build contains, and how its files are named.
 
-Full: Playwright + bundled Chromium + QtWebEngine. Lite: QtWebEngine (embedded Catalog, Google
+Full: Playwright (driving installed Chrome/Edge, or Chromium downloaded once) + QtWebEngine. Lite: QtWebEngine (embedded Catalog, Google
 login), no Playwright. TurboLite: no Chromium at all - the Catalog opens in the system browser.
 """
 

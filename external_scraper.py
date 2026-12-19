@@ -58,13 +58,16 @@ def _hidden_windows_subprocess_kwargs():
         "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
     }
 
-# When running from a PyInstaller bundle, point Playwright to the
-# bundled Chromium browser so users don't need to install anything.
+# Frozen builds bundle no Chromium: the hidden browser is installed Chrome or Edge, or
+# Playwright's Chromium downloaded once into the app's data folder (browser_install.py).
+from noveldb.core import browser_install
+
 if getattr(sys, 'frozen', False):
-    _base = sys._MEIPASS
-    _bundled_browsers = os.path.join(_base, 'ms-playwright')
+    _bundled_browsers = os.path.join(sys._MEIPASS, 'ms-playwright')
     if os.path.exists(_bundled_browsers):
         os.environ['PLAYWRIGHT_BROWSERS_PATH'] = _bundled_browsers
+    else:
+        browser_install.use_data_folder()
 
 from noveldb.core.engines import custom_engines
 from noveldb.core.engines.scraper_mixin import PAGE_SCRIPTS, PYTHON_ENGINES, SiteEnginesMixin, generic_first
@@ -4913,20 +4916,25 @@ class ExternalScraper(SiteEnginesMixin):
         if not self._playwright:
             # One driver serves every profile's browser (profiles kept open share it).
             self._playwright = sync_playwright().start()
-        self._context = self._playwright.chromium.launch_persistent_context(
-            user_data_dir,
-            # The bundled full Chromium in its new headless mode (no separate headless shell).
-            channel="chromium",
-            headless=True,
-            args=[
-                '--disable-web-security',       # Allow cross-origin fetches
-                '--disable-features=IsolateOrigins,site-per-process',
-                '--allow-running-insecure-content',  # Allow HTTP images on HTTPS pages
-                '--no-sandbox',
-            ],
-            ignore_https_errors=True,
-            user_agent=self._headless_user_agent(),
-        )
+        # Installed Chrome, then Edge, then Playwright's Chromium (downloaded once): see
+        # noveldb/core/browser_install.py. All run in the new headless mode.
+        browser_options = browser_install.launch_options(self.log)
+        try:
+            self._context = self._playwright.chromium.launch_persistent_context(
+                user_data_dir,
+                **browser_options,
+                headless=True,
+                args=[
+                    '--disable-web-security',       # Allow cross-origin fetches
+                    '--disable-features=IsolateOrigins,site-per-process',
+                    '--allow-running-insecure-content',  # Allow HTTP images on HTTPS pages
+                    '--no-sandbox',
+                ],
+                ignore_https_errors=True,
+                user_agent=self._headless_user_agent(browser_options),
+            )
+        except Exception as launch_error:
+            raise RuntimeError(browser_install.describe_launch_error(launch_error)) from launch_error
         self._restore_storage_state()
         self._page = self._context.new_page()
         # Suppress console noise but capture errors
@@ -4935,16 +4943,21 @@ class ExternalScraper(SiteEnginesMixin):
         self.log("Browser ready.")
 
     _HEADLESS_USER_AGENT = None
+    _HEADLESS_USER_AGENT_FOR = None
 
-    def _headless_user_agent(self):
+    def _headless_user_agent(self, browser_options=None):
         """A regular Chrome user agent for this OS and browser version.
 
         Headless Chromium says "HeadlessChrome", which bot checks such as
         Cloudflare's turn away before the rule engines can read the page.
         """
+        browser_options = dict(browser_options or {"channel": "chromium"})
+        key = json.dumps(browser_options, sort_keys=True)
+        if ExternalScraper._HEADLESS_USER_AGENT_FOR != key:
+            ExternalScraper._HEADLESS_USER_AGENT = None
         if ExternalScraper._HEADLESS_USER_AGENT is None:
             try:
-                browser = self._playwright.chromium.launch(channel="chromium", headless=True)
+                browser = self._playwright.chromium.launch(**browser_options, headless=True)
                 try:
                     major = browser.version.split('.')[0]
                 finally:
@@ -4961,6 +4974,7 @@ class ExternalScraper(SiteEnginesMixin):
                 f"Mozilla/5.0 ({system}) AppleWebKit/537.36 (KHTML, like Gecko) "
                 f"Chrome/{major}.0.0.0 Safari/537.36"
             )
+            ExternalScraper._HEADLESS_USER_AGENT_FOR = key
         return ExternalScraper._HEADLESS_USER_AGENT
 
     def _start_ntk_browser(self, start_url):
@@ -5197,13 +5211,13 @@ class ExternalScraper(SiteEnginesMixin):
         try:
             self._context = self._playwright.chromium.launch_persistent_context(
                 user_data_dir,
-                channel="chrome",
+                **browser_install.installed_options(),
                 headless=False,
                 args=visible_args,
                 ignore_https_errors=True,
                 no_viewport=True,
             )
-            self.log("Using installed Google Chrome for login.")
+            self.log(f"Using installed {browser_install.installed_browser()[0]} for login.")
         except Exception as chrome_error:
             if self._is_profile_lock_error(chrome_error):
                 self.log(
@@ -5220,12 +5234,13 @@ class ExternalScraper(SiteEnginesMixin):
                     "Npia login browser window and try again."
                 ) from chrome_error
             self.log(
-                "Installed Chrome unavailable for login; "
-                "falling back to bundled Chromium."
+                "Installed Chrome/Edge unavailable for login; "
+                "using Playwright's Chromium."
             )
             self.log(f"Chrome launch warning: {chrome_error}")
             self._context = self._playwright.chromium.launch_persistent_context(
                 user_data_dir,
+                **browser_install.downloaded_options(self.log),
                 headless=False,
                 args=[
                     *visible_args,
@@ -6882,21 +6897,21 @@ Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
                 self._context = (
                     self._playwright.chromium.launch_persistent_context(
                         qdn_user_data_dir,
-                        channel="chrome",
+                        **browser_install.installed_options(),
                         **qdn_context_options,
                     )
                 )
-                self.log("[Qdn] Using installed Chrome in headless mode.")
+                self.log(f"[Qdn] Using installed {browser_install.installed_browser()[0]} in headless mode.")
             except Exception as chrome_error:
                 self.log(
-                    "[Qdn] Installed Chrome headless unavailable; "
-                    "falling back to bundled Chromium."
+                    "[Qdn] Installed Chrome/Edge headless unavailable; "
+                    "using Playwright's Chromium."
                 )
                 self.log(f"[Qdn] Chrome launch warning: {chrome_error}")
                 self._context = (
                     self._playwright.chromium.launch_persistent_context(
                         qdn_user_data_dir,
-                        channel="chromium",
+                        **browser_install.downloaded_options(self.log),
                         **qdn_context_options,
                     )
                 )

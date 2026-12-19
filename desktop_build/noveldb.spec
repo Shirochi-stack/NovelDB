@@ -170,14 +170,12 @@ if VARIANT.playwright:
     for root, _dirs, files in os.walk(os.path.join(pw_dir, "driver")):
         for name in files:
             browser_datas.append((os.path.join(root, name), os.path.join("playwright", os.path.relpath(root, pw_dir))))
+    # Chromium itself is not bundled: the app uses installed Chrome/Edge, or Playwright's
+    # Chromium downloaded once into its data folder (noveldb/core/browser_install.py). A
+    # NOVELDB_PW_BROWSERS folder, when set, is still bundled (local experiments).
     browsers = os.environ.get("NOVELDB_PW_BROWSERS", "")
-    if not browsers or not os.path.isdir(browsers):
-        raise SystemExit("Full builds need NOVELDB_PW_BROWSERS (run scripts/build_desktop.py).")
-    # Only the full Chromium: headless launches use it too (channel="chromium"), so the separate
-    # headless shell (about 110 MB) is not bundled.
-    revisions = [entry for entry in os.listdir(browsers) if entry.startswith("chromium-")]
-    if not revisions:
-        raise SystemExit(f"Missing Playwright browser chromium-* in {browsers}")
+    revisions = [entry for entry in os.listdir(browsers) if entry.startswith("chromium-")] \
+        if browsers and os.path.isdir(browsers) else []
     for entry in revisions:
         for root, _dirs, files in os.walk(os.path.join(browsers, entry)):
             for name in files:

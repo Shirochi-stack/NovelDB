@@ -187,11 +187,16 @@ def verify_tree(folder: Path, variant: str) -> None:
     joined = "\n".join(str(p.relative_to(folder)).replace("\\", "/").lower() for p in folder.rglob("*"))
     problems = []
     has_webengine = any("qtwebengineprocess" in n for n in names)
+    # No build bundles Chromium any more: Full uses installed Chrome/Edge or downloads Chromium once
+    # (noveldb/core/browser_install.py); it needs only Playwright's driver.
     has_browsers = "ms-playwright/chromium" in joined
+    has_driver = "playwright/driver/package/cli.js" in joined
     if has_webengine != expected.webengine:
         problems.append(f"QtWebEngine {'missing' if expected.webengine else 'present'}")
-    if has_browsers != expected.playwright:
-        problems.append(f"bundled Chromium {'missing' if expected.playwright else 'present'}")
+    if has_browsers:
+        problems.append("Chromium is bundled")
+    if has_driver != expected.playwright:
+        problems.append(f"Playwright driver {'missing' if expected.playwright else 'present'}")
     if "tkinter" in joined or "_tkinter" in joined:
         problems.append("tkinter is bundled")
     if "qtwebengine_devtools_resources" in joined:
@@ -343,7 +348,7 @@ def main(argv=None) -> int:
     mode = args.mode if args.mode != "auto" else ("onefile" if os_id == "windows" else "onedir")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    browsers = prepare_browsers(ROOT / "build" / "ms-playwright") if VARIANTS[variant].playwright else None
+    browsers = None  # Chromium is no longer bundled (see verify_tree)
     macos_icon()
 
     modes = [mode]

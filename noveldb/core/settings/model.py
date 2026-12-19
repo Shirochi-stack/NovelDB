@@ -275,6 +275,9 @@ class SourceOptions:
     # twkan.com serves Traditional Chinese; "simplified" converts its downloads (chinese_script.py).
     twkan_script: str = "traditional"
     regular_browser: bool = False
+    # Full build: the program the hidden browser runs ("" = installed Chrome, then Edge, then the
+    # one-time Chromium download; noveldb/core/browser_install.py).
+    browser_path: str = ""
     # Enter Browser profiles: how many there are, and the one in use. Each has its own sign-in
     # sessions; downloads use the selected one.
     browser_profiles: int = 1

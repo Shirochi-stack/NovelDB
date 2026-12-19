@@ -12,7 +12,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
-from noveldb.core import net_timeouts, paths
+from noveldb.core import browser_install, net_timeouts, paths
 from noveldb.core.catalog.cart import LinkCart
 from noveldb.core.external.browser_worker import BrowserWorker
 from noveldb.core.jobs import JobDispatcher
@@ -84,6 +84,7 @@ class AppContext(QObject):
         self._googleDriveFinished.connect(self._finish_google_drive)
         self._uploadLinksReady.connect(self._copy_upload_links)
         net_timeouts.configure_from(self.settings)
+        browser_install.configure_from(self.settings)
         self.hub = QtEventHub()
         from noveldb.core.library_live import LibraryLive
         self.library_live = LibraryLive()
@@ -154,6 +155,7 @@ class AppContext(QObject):
             return
         self.settings = updated
         net_timeouts.configure_from(updated)
+        browser_install.configure_from(updated)
         self.runner.set_max_concurrent(updated.queue.max_concurrent_jobs)
         self.settingsChanged.emit()
         self._save_timer.start()

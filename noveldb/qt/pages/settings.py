@@ -38,7 +38,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from noveldb.core import net_timeouts, paths, platform_services
+from noveldb import features
+from noveldb.core import browser_install, net_timeouts, paths, platform_services
 from noveldb.core.catalog.urls import NOVELDB_NEXT_URL, valid_catalog_url
 from noveldb.core.settings.model import GENERIC_CATALOG_URL
 from noveldb.core.settings.model import (
@@ -595,6 +596,55 @@ class OverridesForm(Form):
                 widget.blockSignals(False)
 
 
+def _hidden_browser_rows(f: Form, context: AppContext) -> None:
+    """Which browser the hidden browser runs, and the one-time Chromium download (Full only)."""
+    f.path_picker("Browser program", "sources.browser_path", "Chrome, Edge or Chromium program")
+    status = f.add_hint("")
+    download = QPushButton("Download Chromium now")
+    download.setToolTip("Only needed when Chrome and Edge are not installed (about 170 MB, once).")
+    f.add(download)
+    state = {"running": False, "error": ""}
+
+    def show(_settings=None):
+        if state["running"]:
+            status.setText("Downloading Chromium... (progress in the log)")
+        elif state["error"]:
+            status.setText(state["error"])
+        else:
+            status.setText(browser_install.describe())
+        download.setEnabled(not state["running"])
+
+    def run():
+        try:
+            browser_install.install_chromium(log=lambda text: context.hub.log("", text))
+            state["error"] = ""
+        except Exception as exc:  # shown under the button
+            state["error"] = browser_install.describe_launch_error(exc)
+        finally:
+            state["running"] = False
+
+    timer = QTimer(f, interval=500)
+
+    def tick():
+        show()
+        if not state["running"]:
+            timer.stop()
+
+    timer.timeout.connect(tick)
+
+    def start():
+        if state["running"]:
+            return
+        browser_install.prepare()
+        state.update(running=True, error="")
+        show()
+        threading.Thread(target=run, name="chromium-download", daemon=True).start()
+        timer.start()
+
+    download.clicked.connect(start)
+    f._refreshers.append(show)
+
+
 def sources_form(context: AppContext) -> Form:
     f = Form(context, "Source options")
     f.add_section("kpage")
@@ -614,6 +664,8 @@ def sources_form(context: AppContext) -> Form:
     f.combo("Chinese script", "sources.twkan_script",
             {"traditional": "Traditional (繁體)", "simplified": "Simplified (简体)"})
     f.add_section("Browser")
+    if features.has_playwright():
+        _hidden_browser_rows(f, context)
     f.check("Use the regular browser profile (signed-in sites)", "sources.regular_browser")
     f.check("Disable profile rotation", "sources.disable_profile_rotation")
     f.add_hint("With several Enter Browser profiles, auto purchase gives each locked chapter to the next "

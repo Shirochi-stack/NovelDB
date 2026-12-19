@@ -141,17 +141,22 @@ def _check_webengine(app) -> dict:
 
 
 def _check_browser() -> dict:
-    """Launch the bundled Chromium headless through Playwright."""
+    """Launch the hidden browser (installed Chrome/Edge, else downloaded Chromium) through Playwright."""
     from playwright.sync_api import sync_playwright
 
+    from noveldb.core import browser_install
+
+    if getattr(sys, "frozen", False):
+        browser_install.use_data_folder()
+    options = browser_install.launch_options()
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chromium", headless=True)
+        browser = pw.chromium.launch(**options, headless=True)
         page = browser.new_page()
         page.set_content(SMOKE_HTML)
         title = page.title()
         version = browser.version
         browser.close()
-    return {"ok": title == "smoke", "chromium": version}
+    return {"ok": title == "smoke", "chromium": version, "browser": browser_install.describe()}
 
 
 def _check_pdf() -> dict:

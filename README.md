@@ -143,8 +143,8 @@ Each release has three builds for Windows, macOS and Linux. Every build has the 
 
 | Build | What it includes | Pick it when |
 |---|---|---|
-| **Full** | A bundled Chromium (for browser-based sources and Enter Browser), plus the embedded Catalog | You want every source to work |
-| **Lite** | The embedded Catalog and Google sign-in, but no bundled Chromium | You only use sources that need no browser |
+| **Full** | A hidden browser for browser-based sources and Enter Browser (your installed Chrome or Edge, or Chromium downloaded once, about 170 MB), plus the embedded Catalog | You want every source to work |
+| **Lite** | The embedded Catalog and Google sign-in, but no hidden browser | You only use sources that need no browser |
 | **TurboLite** | No browser engine at all; the Catalog opens in your own browser | You want the smallest, fastest download |
 
 | OS | Files | Notes |

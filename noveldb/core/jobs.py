@@ -6,7 +6,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import replace
 from typing import Callable, Optional
 
-from noveldb.core import net_timeouts
+from noveldb.core import browser_install, net_timeouts
 from noveldb.core.events import CancelToken, JobEvents, Prompts
 from noveldb.core.queue.model import Job
 from noveldb.core.settings.model import AppSettings
@@ -78,6 +78,7 @@ class JobDispatcher:
                 requested, range_from=low, range_to=high, range_list=listed, use_cache=True,
                 auto_purchase=False, generate_on_stop=False))
         net_timeouts.configure_from(settings)  # the minimum waits this job runs with
+        browser_install.configure_from(settings)
         events = self._events_for(job)
         if widened:
             events.log(widened)
