@@ -383,7 +383,7 @@ class ExternalPipelineMixin:
     def _external_cacheable(result):
         # A login, purchase, or app-viewer refusal can change between runs.
         # Reusing it after the user signs in would prevent any network retry.
-        if not isinstance(result, dict) or result.get('_locked'):
+        if not isinstance(result, dict) or result.get('_locked') or result.get('_kpageOcrPending'):
             return False
         # Old RBOOKS desktop exports could silently omit their opening pages.
         # Source covers are local reader bytes, unavailable after stripping
@@ -1125,7 +1125,31 @@ class ExternalPipelineMixin:
                 if is_mpia else total - 1
             )
 
+            # kpage chapters read by OCR come back as a pending job: the download goes on to the
+            # next chapter while one worker reads it, and the chapter is filled in here when done.
+            ocr_pending = {}
+            self._scraper.kpage_ocr_defer = True
+
+            def finish_ocr(block):
+                for idx in sorted(ocr_pending):
+                    job = ocr_pending[idx]['_kpageOcrPending']
+                    if not (block or job.done()):
+                        continue
+                    data = job.result()
+                    del ocr_pending[idx]
+                    if isinstance(data, dict):
+                        numbered(idx, data)
+                    results[idx] = data
+                    ExternalPipelineMixin._publish_live_chapter(self, idx, data)
+                    if self._downloading:
+                        ExternalPipelineMixin._offer_read_chapter(self, idx, data)
+                    if checkpoint is not None and ExternalPipelineMixin._external_cacheable(data):
+                        if cache_images:
+                            ExternalPipelineMixin._cache_external_result_images(self, data)
+                        checkpoint_result(idx, data, cache_images)
+
             for batch_start in range(0, total, batch_size):
+                finish_ocr(False)
                 if not self._downloading:
                     self._download_cancelled = True
                     self._log("Download stopped by user.")
@@ -1217,6 +1241,8 @@ class ExternalPipelineMixin:
                             pending_chapter_logs.clear()
 
                 def chapter_completed(batch_index, data):
+                    if isinstance(data, dict) and data.get('_kpageOcrPending'):
+                        return  # filled in by finish_ocr once its pages are read
                     # The moment a chapter is read, not when its whole batch is: with as many
                     # threads as chapters, nothing was downloaded or stitched until the last one.
                     if isinstance(data, dict) and self._downloading:
@@ -1295,6 +1321,10 @@ class ExternalPipelineMixin:
                                 f"  [{idx + 1}/{total}] Failed after "
                                 f"{retry_passes} retries."
                             )
+                    if isinstance(data, dict) and data.get('_kpageOcrPending'):
+                        results[idx] = data
+                        ocr_pending[idx] = data
+                        continue
                     if isinstance(data, dict):
                         chapter_info = selected[idx]
                         numbered(idx, data)
@@ -1369,6 +1399,12 @@ class ExternalPipelineMixin:
                         self._download_cancelled = True
                         self._log("Download stopped by user.")
                         break
+
+            if ocr_pending:
+                if self._downloading:
+                    self._log(f"  [Kpage] OCR: finishing {len(ocr_pending)} chapter(s)...")
+                finish_ocr(True)
+            self._scraper.kpage_ocr_defer = False
 
             # Npia intentionally does not retry failed chapters.
             failed_indices = [
@@ -1530,6 +1566,8 @@ class ExternalPipelineMixin:
         except Exception as e:
             self._log(f"\u274c Download error: {e}")
         finally:
+            if self._scraper:
+                self._scraper.kpage_ocr_defer = False
             if self._scraper and self._book_data and self._book_data.get('_bkr'):
                 self._scraper.close_bkr_reader()
             if (self._scraper and self._book_data

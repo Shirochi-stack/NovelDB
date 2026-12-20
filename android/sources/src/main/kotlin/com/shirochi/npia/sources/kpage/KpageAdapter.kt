@@ -21,6 +21,11 @@ import com.shirochi.npia.core.withPage
 import com.shirochi.npia.sources.websupport.WebHtml
 import com.shirochi.npia.sources.websupport.WebRegex
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -28,6 +33,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import com.shirochi.npia.core.parseConcurrently
+import com.shirochi.npia.core.readWithRetries
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.builtins.serializer
@@ -167,7 +173,11 @@ class KpageAdapter : SourceAdapter {
         val options = context.settings.sources.kpage
         val leading = if (options.dedupeImages) options.dedupeLeadingImages.coerceIn(1, 10) else 0
 
-        val read = parseConcurrently(refs, context) { ref -> readChapter(ref, book, context, leading) }
+        val read = if (options.ocrPages && context.ocr != null) {
+            readReadingInBackground(refs, book, context, leading)
+        } else {
+            parseConcurrently(refs, context) { ref -> readChapter(ref, book, context, leading) }
+        }
         // Every OCR episode starts with the book's cover: it stays in the first chapter only.
         val ordered = if (options.ocrPages) dropRepeatedCovers(read) else read
         if (leading <= 0) return ordered
@@ -184,7 +194,60 @@ class KpageAdapter : SourceAdapter {
         }
     }
 
-    private suspend fun readChapter(ref: ChapterRef, book: BookInfo, context: SourceContext, leadingImageBytes: Int): ChapterResult {
+    /**
+     * Like [parseConcurrently], but a chapter's OCR runs on one background worker while the next
+     * chapter downloads and the rate-limit pause runs, instead of before them. At most two chapters
+     * hold their pages at a time (one being read, one waiting), so pages do not pile up in memory.
+     */
+    private suspend fun readReadingInBackground(
+        refs: List<ChapterRef>, book: BookInfo, context: SourceContext, leading: Int,
+    ): List<ChapterResult> = coroutineScope {
+        val shared = context.shared(id)
+        val permits = Semaphore(shared.threads.coerceAtLeast(1))
+        val slots = Semaphore(2)
+        val reader = Mutex()
+        val reading = java.util.concurrent.ConcurrentHashMap<String, suspend () -> ChapterResult>()
+        val last = refs.lastOrNull()
+        refs.map { ref ->
+            async {
+                val job: Deferred<ChapterResult> = permits.withPermit {
+                    context.onChapterStarted(ref)
+                    slots.acquire()
+                    val first = try {
+                        readWithRetries(ref, context) { readChapter(it, book, context, leading, reading) }
+                    } catch (e: Throwable) {
+                        slots.release()
+                        throw e
+                    }
+                    val finish = reading.remove(ref.id)
+                    val job = if (finish == null) {
+                        slots.release()
+                        val result = context.keep(first)
+                        context.onChapter(result)
+                        CompletableDeferred(result)
+                    } else {
+                        async(Dispatchers.Default) {
+                            val result = try {
+                                reader.withLock { finish() }
+                            } finally {
+                                slots.release()
+                            }
+                            context.keep(result).also { context.onChapter(it) }
+                        }
+                    }
+                    if (ref !== last && first !is ChapterResult.Refused) shared.pauseBetweenChapters()
+                    job
+                }
+                job.await()
+            }
+        }.awaitAll()
+    }
+
+    /** `reading`: when given, an OCR chapter's reading is left there (keyed by chapter id) instead of done here. */
+    private suspend fun readChapter(
+        ref: ChapterRef, book: BookInfo, context: SourceContext, leadingImageBytes: Int,
+        reading: MutableMap<String, suspend () -> ChapterResult>? = null,
+    ): ChapterResult {
         if (context.shared(id).skipPaid && ref.isPaid) {
             return ChapterResult.Refused(ref, "Paid episode skipped (skip paid is on).")
         }
@@ -233,19 +296,30 @@ class KpageAdapter : SourceAdapter {
                     }
                     for ((position, bytes) in decoded) images[position] = images[position].copy(data = bytes)
                 }
+                val asImages: suspend () -> ChapterResult = {
+                    if (leadingImageBytes > 0) {
+                        for (position in 0 until minOf(leadingImageBytes, images.size)) {
+                            if (images[position].data != null) continue
+                            val bytes = fetchImageBytes(images[position].url, context)
+                            if (bytes != null) images[position] = images[position].copy(data = bytes)
+                        }
+                    }
+                    ChapterResult.Content(ChapterContent(ref, built.html, images))
+                }
                 val options = context.settings.sources.kpage
                 val ocr = context.ocr
                 if (options.ocrPages && ocr != null && !outcome.readType.equals("scroll", ignoreCase = true)) {
-                    ocrChapter(ref, book, images, context, ocr)?.let { return it }
-                }
-                if (leadingImageBytes > 0) {
-                    for (position in 0 until minOf(leadingImageBytes, images.size)) {
-                        if (images[position].data != null) continue
-                        val bytes = fetchImageBytes(images[position].url, context)
-                        if (bytes != null) images[position] = images[position].copy(data = bytes)
+                    val read = ocrChapter(ref, book, images, context, ocr)
+                    if (read != null) {
+                        if (reading != null) {
+                            reading[ref.id] = { read() ?: asImages() }
+                            // Filled in by the background reader; this placeholder is never kept.
+                            return ChapterResult.Content(ChapterContent(ref, "", emptyList()))
+                        }
+                        read()?.let { return it }
                     }
                 }
-                ChapterResult.Content(ChapterContent(ref, built.html, images))
+                asImages()
             }
 
             is KpageViewerOutcome.Text -> {
@@ -290,13 +364,14 @@ class KpageAdapter : SourceAdapter {
     private val coverPages = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
 
     /**
-     * A novel chapter served as page images, its text pages read by OCR (see [KpageOcr]). Text pages
-     * become paragraphs; pictures stay images in their place, with their bytes. Null when OCR cannot
-     * run or no page held text: the chapter is then kept as images.
+     * A novel chapter served as page images: downloads its pages, and returns the reading of them by
+     * OCR (see [KpageOcr]), run by the caller, here or in the background. Text pages become
+     * paragraphs; pictures stay images in their place, with their bytes. Null (here, or from the
+     * reading) when OCR cannot run or no page held text: the chapter is then kept as images.
      */
     private suspend fun ocrChapter(
         ref: ChapterRef, book: BookInfo, pages: MutableList<ImageRef>, context: SourceContext, ocr: PageOcrProviding,
-    ): ChapterResult? {
+    ): (suspend () -> ChapterResult?)? {
         if (ocrUnavailable != null) return null
         val options = context.settings.sources.kpage
         val log = { text: String -> context.logger.log(LogLevel.INFO, text) }
@@ -319,6 +394,15 @@ class KpageAdapter : SourceAdapter {
             }
             pages[position] = pages[position].copy(data = bytes)
         }
+        return { readPages(ref, book, pages, context, ocr, recognizer) }
+    }
+
+    private suspend fun readPages(
+        ref: ChapterRef, book: BookInfo, pages: List<ImageRef>, context: SourceContext,
+        ocr: PageOcrProviding, recognizer: com.shirochi.npia.core.LineRecognizer,
+    ): ChapterResult? {
+        val options = context.settings.sources.kpage
+        val log = { text: String -> context.logger.log(LogLevel.INFO, text) }
         val started = System.nanoTime()
         var reported = started
         log("[kpage] OCR: reading ${pages.size} page(s) of ${ref.title}...")

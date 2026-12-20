@@ -122,7 +122,7 @@ private val TRANSIENT = Regex("connection|timed? ?out|timeout|reset|refused|unre
  * One chapter: `read`, again after a pause when it failed on the network (the end-of-book retry passes
  * still follow for what fails here too). Exceptions become `Failed`.
  */
-private suspend fun readWithRetries(ref: ChapterRef, context: SourceContext, read: suspend (ChapterRef) -> ChapterResult): ChapterResult {
+suspend fun readWithRetries(ref: ChapterRef, context: SourceContext, read: suspend (ChapterRef) -> ChapterResult): ChapterResult {
     var attempt = 0
     while (true) {
         val result = try {

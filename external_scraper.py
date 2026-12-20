@@ -17296,19 +17296,13 @@ async (ids) => {
             self.log(f"  [Kpage] OCR is unavailable, so page images are kept: {exc}")
             return None
         name = built.get('chapterName') or ''
-        started = time.time()
-        blocks, pictures, texts = [], [], 0
         pages = built.get('images') or []
-        self.log(f"  [Kpage] OCR: reading {len(pages)} page(s) of {name}...")
-        reported = started
+        # The pages are fetched here, on the browser's thread; reading them is CPU work that
+        # needs no browser.
+        raws = []
         for index, image in enumerate(pages, 1):
             if self._stop_requested:
                 return None
-            if time.time() - reported >= 5:
-                # Slow pages (a big model, a slow computer): show it is still going.
-                reported = time.time()
-                self.log(f"  [Kpage] OCR: {name}: page {index}/{len(pages)} "
-                         f"({reported - started:.0f}s)")
             address, key = split_image_key(image['url'])
             raw = None
             for _attempt in range(2):
@@ -17324,6 +17318,51 @@ async (ids) => {
                 self.log(f"  [Kpage] OCR: page {index} of {name} could not be downloaded; "
                          "the chapter is kept as images.")
                 return None
+            raws.append(raw)
+        if not getattr(self, 'kpage_ocr_defer', False):
+            return self._kpage_ocr_read(built, raws, ocr, model, custom)
+        # The download goes on to the next chapter (and its rate-limit wait) while one worker
+        # reads this one. At most two chapters wait for it, so their pages do not pile up in memory.
+        jobs = self.__dict__.setdefault('_kpage_ocr_jobs', [])
+        while len([job for job in jobs if not job.done()]) >= 2:
+            if self._stop_requested:
+                return None
+            time.sleep(0.1)
+        jobs[:] = [job for job in jobs if not job.done()]
+        pool = getattr(self, '_kpage_ocr_pool', None)
+        if pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+            pool = self._kpage_ocr_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='kpage-ocr')
+
+        def read():
+            try:
+                return self._kpage_ocr_read(built, raws, ocr, model, custom) or built
+            except Exception as exc:
+                self.log(f"  [Kpage] OCR failed on {name} ({exc}); it is kept as images.")
+                return built
+
+        job = pool.submit(read)
+        jobs.append(job)
+        return {'chapterName': name, '_kpageOcrPending': job}
+
+    def _kpage_ocr_read(self, built, raws, ocr, model, custom):
+        """Read a chapter's downloaded pages; None when no page held text (kept as images)."""
+        from noveldb.core.external import kpage_ocr
+
+        name = built.get('chapterName') or ''
+        pages = built.get('images') or []
+        started = time.time()
+        blocks, pictures, texts = [], [], 0
+        self.log(f"  [Kpage] OCR: reading {len(pages)} page(s) of {name}...")
+        reported = started
+        for index, (image, raw) in enumerate(zip(pages, raws), 1):
+            if self._stop_requested:
+                return None
+            if time.time() - reported >= 5:
+                # Slow pages (a big model, a slow computer): show it is still going.
+                reported = time.time()
+                self.log(f"  [Kpage] OCR: {name}: page {index}/{len(pages)} "
+                         f"({reported - started:.0f}s)")
             cover = None
             if index == 1:
                 # Every episode starts with the book's cover: it is kept in the first chapter

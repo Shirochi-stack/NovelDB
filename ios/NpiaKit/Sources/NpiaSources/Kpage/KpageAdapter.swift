@@ -51,10 +51,26 @@ private struct OcrPageRead: Sendable {
 
 /// OCR state shared by the chapters of one download: why OCR cannot run (said once) and each OCR
 /// chapter's cover page (its first page, when that is a picture): fingerprint and file name.
+private typealias KpageOcrReading = @Sendable () async -> ChapterResult
+
 private final class KpageOcrState: @unchecked Sendable {
     private let lock = NSLock()
     private var reason: String?
     private var covers: [String: (print: String, filename: String)] = [:]
+    private var readings: [String: KpageOcrReading] = [:]
+
+    /// An OCR chapter whose pages are downloaded, its reading left to the background reader.
+    func setReading(_ reading: @escaping KpageOcrReading, for id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        readings[id] = reading
+    }
+
+    func takeReading(for id: String) -> KpageOcrReading? {
+        lock.lock()
+        defer { lock.unlock() }
+        return readings.removeValue(forKey: id)
+    }
 
     func reset() {
         lock.lock()
@@ -219,16 +235,57 @@ public struct KpageAdapter: SourceAdapter {
 
         var results = [ChapterResult?](repeating: nil, count: refs.count)
         var pending: [(offset: Int, element: ChapterRef)] = refs.enumerated().reversed()
-        try await withThrowingTaskGroup(of: (Int, ChapterResult).self) { group in
-            for _ in 0..<limit {
-                guard let item = pending.popLast() else { break }
-                group.addTask { try await self.chapterTask(item.offset, item.element, book: book, context: context, leading: leading, delay: nil) }
+        // OCR chapters: once a chapter's pages are downloaded, one reader reads them while the next
+        // chapter downloads and its rate-limit pause runs. At most limit + 1 chapters hold their pages
+        // (downloading, waiting to be read, being read), so pages do not pile up in memory.
+        let deferReading = options.ocrPages && context.ocr != nil
+        var downloading = 0
+        var started = 0
+        var waiting: [(Int, KpageOcrReading)] = []
+        var readingNow = false
+        try await withThrowingTaskGroup(of: (Int, ChapterResult, Bool).self) { group in
+            while downloading < limit, downloading + waiting.count + (readingNow ? 1 : 0) < limit + 1,
+                  let item = pending.popLast() {
+                let delay: SharedSettings? = started < limit ? nil : shared
+                started += 1
+                downloading += 1
+                group.addTask {
+                    let (position, result) = try await self.chapterTask(
+                        item.offset, item.element, book: book, context: context, leading: leading, delay: delay,
+                        deferReading: deferReading)
+                    return (position, result, false)
+                }
             }
-            while let (position, result) = try await group.next() {
-                results[position] = result
-                context.onChapter(result)
-                if let item = pending.popLast() {
-                    group.addTask { try await self.chapterTask(item.offset, item.element, book: book, context: context, leading: leading, delay: shared) }
+            while let (position, result, wasReading) = try await group.next() {
+                if wasReading {
+                    readingNow = false
+                    results[position] = result
+                    context.onChapter(result)
+                } else {
+                    downloading -= 1
+                    if let reading = ocrState.takeReading(for: refs[position].id) {
+                        waiting.append((position, reading))
+                    } else {
+                        results[position] = result
+                        context.onChapter(result)
+                    }
+                }
+                if !readingNow, !waiting.isEmpty {
+                    let (next, reading) = waiting.removeFirst()
+                    readingNow = true
+                    group.addTask { (next, await reading(), true) }
+                }
+                while downloading < limit, downloading + waiting.count + (readingNow ? 1 : 0) < limit + 1,
+                      let item = pending.popLast() {
+                    let delay: SharedSettings? = started < limit ? nil : shared
+                    started += 1
+                    downloading += 1
+                    group.addTask {
+                        let (position, result) = try await self.chapterTask(
+                            item.offset, item.element, book: book, context: context, leading: leading, delay: delay,
+                            deferReading: deferReading)
+                        return (position, result, false)
+                    }
                 }
             }
         }
@@ -256,12 +313,14 @@ public struct KpageAdapter: SourceAdapter {
         return ordered
     }
 
-    private func chapterTask(_ position: Int, _ ref: ChapterRef, book: BookInfo, context: SourceContext, leading: Int, delay: SharedSettings?) async throws -> (Int, ChapterResult) {
+    private func chapterTask(_ position: Int, _ ref: ChapterRef, book: BookInfo, context: SourceContext, leading: Int,
+                             delay: SharedSettings?, deferReading: Bool = false) async throws -> (Int, ChapterResult) {
         if let delay { try await delay.sleepChapterDelay() }
         let started = ProcessInfo.processInfo.systemUptime
         defer { context.recordChapterTiming(ref, since: started) }
         do {
-            return (position, try await readChapter(ref, book: book, context: context, leadingImageBytes: leading))
+            return (position, try await readChapter(ref, book: book, context: context, leadingImageBytes: leading,
+                                                    deferReading: deferReading))
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -269,7 +328,10 @@ public struct KpageAdapter: SourceAdapter {
         }
     }
 
-    private func readChapter(_ ref: ChapterRef, book: BookInfo, context: SourceContext, leadingImageBytes: Int) async throws -> ChapterResult {
+    /// `deferReading`: an OCR chapter's reading is left to the background reader (`ocrState`), and a
+    /// placeholder that is never kept is returned.
+    private func readChapter(_ ref: ChapterRef, book: BookInfo, context: SourceContext, leadingImageBytes: Int,
+                             deferReading: Bool = false) async throws -> ChapterResult {
         if context.shared(for: Self.id).skipPaid && ref.isPaid {
             return .refused(ref, reason: "Paid episode skipped (skip paid is on).")
         }
@@ -334,18 +396,20 @@ public struct KpageAdapter: SourceAdapter {
             }
             // A webtoon (scroll reading) is never read as text.
             if context.settings.sources.kpage.ocrPages, let ocr = context.ocr, readType.lowercased() != "scroll" {
-                if let chapter = try await ocrChapter(ref, book: book, pages: &built.images, context: context, ocr: ocr) {
-                    return chapter
-                }
-            }
-            if leadingImageBytes > 0 {
-                for position in 0..<min(leadingImageBytes, built.images.count) where built.images[position].data == nil {
-                    if let bytes = await fetchImageBytes(built.images[position].url, context: context) {
-                        built.images[position].data = bytes
+                if let read = try await ocrChapter(ref, book: book, pages: &built.images, context: context, ocr: ocr) {
+                    if deferReading {
+                        let html = built.html
+                        let images = built.images
+                        ocrState.setReading({ [self] in
+                            if let chapter = try? await read() { return chapter }
+                            return await self.imageChapter(ref, html: html, images: images, leading: leadingImageBytes, context: context)
+                        }, for: ref.id)
+                        return .content(ChapterContent(ref: ref, html: "", images: []))
                     }
+                    if let chapter = try await read() { return chapter }
                 }
             }
-            return .content(ChapterContent(ref: ref, html: built.html, images: built.images))
+            return await imageChapter(ref, html: built.html, images: built.images, leading: leadingImageBytes, context: context)
 
         case .text(let baseURL, let secureURLs, let keys):
             var chunks: [Data] = []
@@ -381,13 +445,28 @@ public struct KpageAdapter: SourceAdapter {
         }
     }
 
+    /// An image chapter as it is, with its first `leading` pages' bytes for the duplicate removal.
+    private func imageChapter(_ ref: ChapterRef, html: String, images: [ImageRef], leading: Int,
+                              context: SourceContext) async -> ChapterResult {
+        var images = images
+        if leading > 0 {
+            for position in 0..<min(leading, images.count) where images[position].data == nil {
+                if let bytes = await fetchImageBytes(images[position].url, context: context) {
+                    images[position].data = bytes
+                }
+            }
+        }
+        return .content(ChapterContent(ref: ref, html: html, images: images))
+    }
+
     // MARK: OCR
 
-    /// A novel chapter served as page images, its text pages read by OCR (see `KpageOcr`). Text pages
-    /// become paragraphs; pictures stay images in their place, with their bytes. Nil when OCR cannot
-    /// run or no page held text: the chapter is then kept as images.
+    /// A novel chapter served as page images: downloads its pages, and returns the reading of them by
+    /// OCR (see `KpageOcr`), run by the caller, here or in the background. Text pages become
+    /// paragraphs; pictures stay images in their place, with their bytes. Nil (here, or from the
+    /// reading) when OCR cannot run or no page held text: the chapter is then kept as images.
     private func ocrChapter(_ ref: ChapterRef, book: BookInfo, pages: inout [ImageRef], context: SourceContext,
-                            ocr: any PageOcrProviding) async throws -> ChapterResult? {
+                            ocr: any PageOcrProviding) async throws -> (@Sendable () async throws -> ChapterResult?)? {
         if ocrState.unavailableReason() != nil { return nil }
         let options = context.settings.sources.kpage
         let logger = context.logger
@@ -413,6 +492,17 @@ public struct KpageAdapter: SourceAdapter {
             }
             pages[position].data = bytes
         }
+        let downloaded = pages
+        return { [self] in
+            try await self.readPages(ref, book: book, pages: downloaded, context: context, ocr: ocr, recognizer: recognizer)
+        }
+    }
+
+    private func readPages(_ ref: ChapterRef, book: BookInfo, pages: [ImageRef], context: SourceContext,
+                           ocr: any PageOcrProviding, recognizer: any LineRecognizer) async throws -> ChapterResult? {
+        let options = context.settings.sources.kpage
+        let logger = context.logger
+        let log: @Sendable (String) -> Void = { logger.log(.info, $0) }
         let started = ProcessInfo.processInfo.systemUptime
         var reported = started
         log("[kpage] OCR: reading \(pages.count) page(s) of \(ref.title)...")
