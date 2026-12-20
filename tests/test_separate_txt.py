@@ -154,6 +154,18 @@ def test_separate_txt_replaces_old_book_folder(tmp_path, scraper):
     assert epub.read_bytes() == b'Keep EPUB'
 
 
+def test_separate_txt_works_while_the_book_folder_is_open(tmp_path, monkeypatch):
+    # File Explorer (or a sync client) holding the folder: Windows refused to delete it
+    # ("[WinError 32] ... being used by another process"), which failed the whole TXT output.
+    folder = tmp_path / 'Book'
+    folder.mkdir()
+    (folder / '0001 Old.txt').write_text('Old chapter', encoding='utf-8')
+    monkeypatch.chdir(folder)  # a process inside the folder keeps it open, like Explorer
+    location = write_text_output(str(tmp_path / 'Book.txt'), [(1, 'New', 'New body')], True)
+    assert Path(location) == folder
+    assert {path.name for path in folder.iterdir()} == {'0001 New.txt'}
+
+
 def test_separate_txt_rejects_filesystem_root_as_book_folder(tmp_path):
     existing = tmp_path / 'keep.txt'
     existing.write_text('Keep', encoding='utf-8')

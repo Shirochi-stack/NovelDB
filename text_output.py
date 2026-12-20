@@ -3,6 +3,19 @@
 import os
 import re
 import shutil
+import time
+
+
+def _retry(action, path):
+    """Run a file action, waiting out a brief lock (a sync client or virus scanner reading it)."""
+    for attempt in range(10):
+        try:
+            return action()
+        except PermissionError:
+            if attempt == 9:
+                raise PermissionError(
+                    f"{path} is open in another program (close it there and generate again)") from None
+            time.sleep(0.3)
 
 
 def write_text_output(anchor_path, entries, separate=False):
@@ -12,7 +25,7 @@ def write_text_output(anchor_path, entries, separate=False):
     numbered TXT file per successful request directly inside it.
     """
     if not separate:
-        with open(anchor_path, 'w', encoding='utf-8') as stream:
+        with _retry(lambda: open(anchor_path, 'w', encoding='utf-8'), anchor_path) as stream:
             for _position, _title, content in entries:
                 stream.write(content)
         return anchor_path
@@ -27,8 +40,14 @@ def write_text_output(anchor_path, entries, separate=False):
     if (os.path.islink(output_dir)
             or getattr(os.path, 'isjunction', lambda path: False)(output_dir)):
         raise ValueError('Separate TXT output folder cannot be a link')
+    # The chapter files of an earlier run are removed, but not the folder itself: Windows refuses
+    # to delete a folder File Explorer (or a sync client) has open, which failed the whole output.
     if os.path.isdir(output_dir):
-        shutil.rmtree(output_dir)
+        for entry in list(os.scandir(output_dir)):
+            if entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path, ignore_errors=True)
+            else:
+                _retry(lambda entry=entry: os.remove(entry.path), entry.path)
     os.makedirs(output_dir, exist_ok=True)
     for position, title, content in entries:
         safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', str(title or 'Chapter'))
@@ -37,6 +56,7 @@ def write_text_output(anchor_path, entries, separate=False):
         # second sequence that counts notices and the selected range.
         numbered_title = re.match(r'^(?:\d+[.)]\s|Chapter \d+$)', safe_title)
         name = safe_title if numbered_title else f'{position:04d} {safe_title}'
-        with open(os.path.join(output_dir, name + '.txt'), 'w', encoding='utf-8') as stream:
+        target = os.path.join(output_dir, name + '.txt')
+        with _retry(lambda: open(target, 'w', encoding='utf-8'), target) as stream:
             stream.write(content)
     return output_dir
