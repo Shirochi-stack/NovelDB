@@ -31,10 +31,20 @@ def split_image_key(url):
     return url[:at], url[at + len(_MARK):]
 
 
-def _looks_like_image(data):
-    return (data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n"
-            or data[:4] == b"GIF8" or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
-            or data[4:12] in (b"ftypavif", b"ftypavis"))
+def looks_like_picture(data):
+    """True when `data` starts with a picture format's signature.
+
+    Encrypted bytes do not, so an image saved before it was decrypted can be told apart from
+    the picture itself (a chapter cache entry holding such bytes is read again).
+    """
+    data = bytes(data[:64]) if data else b""
+    if (data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n" or data[:4] == b"GIF8"
+            or (data[:4] == b"RIFF" and data[8:12] == b"WEBP") or data[4:8] == b"ftyp"  # AVIF, HEIC
+            or data[:2] in (b"BM", b"\xff\x0a")  # BMP, JPEG XL
+            or data[:4] in (b"II*\x00", b"MM\x00*", b"\x00\x00\x01\x00")):  # TIFF, ICO
+        return True
+    text = data.lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    return text.startswith((b"<svg", b"<?xml"))
 
 
 def decrypt_image(data, key):
@@ -42,7 +52,7 @@ def decrypt_image(data, key):
 
     None when it is encrypted and the key does not open it (wrong key, cut-off download).
     """
-    if not data or not key or _looks_like_image(data):
+    if not data or not key or looks_like_picture(data):
         return data
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM

@@ -20,7 +20,7 @@ from tests.test_external_dialog_mpia import Setting, make_download_dialog
 
 def fetch(batch, *, success_callback, **options):
     success_callback(1, {"chapterName": "Two", "contentHtml": "<p>Saved</p>", "images": [
-        {"url": "https://test.invalid/image", "data": "data:image/png;base64,AA=="}
+        {"url": "https://test.invalid/image", "data": "data:image/png;base64,iVBORw0KGgoAAAAAAAAAAA=="}
     ]})
     Path(sys.argv[2]).touch()
     time.sleep(120)
@@ -60,4 +60,4 @@ ExternalPipelineMixin._do_download(job, [{"id": "1", "name": "One"}, {"id": "2",
                                       0, 2, 0, num_threads=2)
     assert fetched == ["1"]
     assert job._chapter_results[1]["contentHtml"] == "<p>Saved</p>"
-    assert job._chapter_results[1]["images"][0]["data"] == "data:image/png;base64,AA=="
+    assert job._chapter_results[1]["images"][0]["data"] == "data:image/png;base64,iVBORw0KGgoAAAAAAAAAAA=="

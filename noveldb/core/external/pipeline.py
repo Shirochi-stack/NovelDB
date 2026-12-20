@@ -29,7 +29,7 @@ from external_scraper import ExternalScraper, write_text_output
 from noveldb.core import chinese_script
 from noveldb.core.chapter_cache import ChapterCache
 from noveldb.core.chapter_timing import timing_suffix
-from noveldb.core.external.image_crypto import decrypt_image, split_image_key
+from noveldb.core.external.image_crypto import decrypt_image, looks_like_picture, split_image_key
 from noveldb.core.net_timeouts import page_timeout_ms, request_timeout
 
 
@@ -416,6 +416,29 @@ class ExternalPipelineMixin:
             # "token=<hash>&ts=<Unix time in hex>" (the Bilibili Manga image host) lasts fifteen minutes:
             # less than the rest of a download takes, so such an address is never reused.
             if query.get('token') and any(re.fullmatch(r'[0-9a-f]{8}', value) for value in query.get('ts', [])):
+                return True
+        return False
+
+    @staticmethod
+    def _cached_images_unusable(result):
+        """True when a saved chapter's images would come out broken, so it is read again.
+
+        - An image saved as bytes that are no picture (no picture format's signature): such as a
+          page saved before it was decrypted.
+        - A kpage comic chapter saved before its pages were decrypted (December 2026): its image
+          addresses carry no keys, so the pages would download encrypted again. Chapters read
+          since are marked `_kpageImageKeys`.
+        """
+        if not isinstance(result, dict):
+            return False
+        if 'kpage-image-chapter' in str(result.get('contentHtml') or '') and not result.get('_kpageImageKeys'):
+            return True
+        for image in result.get('images') or []:
+            data = image.get('data') if isinstance(image, dict) else None
+            if not isinstance(data, str) or not data.startswith('data:'):
+                continue
+            raw = ExternalPipelineMixin._decode_image_data_url(data)
+            if raw and not looks_like_picture(raw):
                 return True
         return False
 
@@ -910,6 +933,7 @@ class ExternalPipelineMixin:
                             (not cached.get('_bkrProse') or not ExternalScraper._bkr_valid_prose(cached.get('contentText') or '')))
                         or (is_kobo and not cache_images)
                         or ExternalPipelineMixin._cached_image_addresses_expired(cached)
+                        or ExternalPipelineMixin._cached_images_unusable(cached)
                     ):
                         cache_entries.pop(cache_key, None)
                         save_checkpoint(cache_key, None)

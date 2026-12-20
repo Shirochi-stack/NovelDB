@@ -17219,6 +17219,8 @@ async (ids) => {
             'sourceChapterName': chapter_name,
             'contentText': '\n'.join(text_parts),
             'contentHtml': '\n'.join(html_parts),
+            # Read with its pages' keys: a chapter cached before that is read again.
+            '_kpageImageKeys': True,
             'contentCss': (
                 '.kpage-image-chapter { text-align: center; }\n'
                 '.kpage-image-page { margin: 0 auto 0.5rem; '
