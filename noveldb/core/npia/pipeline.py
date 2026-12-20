@@ -1438,8 +1438,9 @@ table, th, td {
         separate = getattr(self, '_active_separate_txt', None)
         if separate is None:
             separate = bool(setting and setting.get())
-        location = write_text_output(self._output_path, entries(), separate)
-        if separate:
+        location = write_text_output(self._output_path, entries(), separate,
+                                     log=getattr(self, 'log_message', None))
+        if separate or location != self._output_path:
             self._output_path = location
             if hasattr(self, '_output_paths'):
                 self._output_paths['txt'] = location

@@ -2440,7 +2440,7 @@ class ExternalPipelineMixin:
                 yield chapter_number, heading, content
 
         try:
-            location = write_text_output(filepath, entries(), separate)
+            location = write_text_output(filepath, entries(), separate, log=self._log)
             self._log(f"\u2705 Saved: {location}")
         except Exception as e:
             self._log(f"\u274c TXT generation failed: {e}")

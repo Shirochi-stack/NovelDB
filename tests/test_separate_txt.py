@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -164,6 +165,51 @@ def test_separate_txt_works_while_the_book_folder_is_open(tmp_path, monkeypatch)
     location = write_text_output(str(tmp_path / 'Book.txt'), [(1, 'New', 'New body')], True)
     assert Path(location) == folder
     assert {path.name for path in folder.iterdir()} == {'0001 New.txt'}
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows file locks')
+def test_an_open_chapter_file_never_fails_the_output(tmp_path):
+    # A reader keeping one chapter open: the rest are written, that chapter goes beside it.
+    folder = tmp_path / 'Book'
+    folder.mkdir()
+    (folder / '0001 One.txt').write_text('Old one', encoding='utf-8')
+    (folder / '0009 Stale.txt').write_text('Stale', encoding='utf-8')
+    logged = []
+    held = _hold_without_sharing(folder / '0001 One.txt')
+    try:
+        location = write_text_output(str(tmp_path / 'Book.txt'), [(1, 'One', 'New one'), (2, 'Two', 'New two')],
+                                     True, log=logged.append)
+    finally:
+        held()
+    assert Path(location) == folder
+    assert {path.name for path in folder.iterdir()} == {'0001 One.txt', '0001 One (new).txt', '0002 Two.txt'}
+    assert (folder / '0001 One (new).txt').read_text(encoding='utf-8') == 'New one'
+    assert (folder / '0002 Two.txt').read_text(encoding='utf-8') == 'New two'
+    assert any('0001 One (new).txt' in line for line in logged)
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows file locks')
+def test_an_open_single_txt_is_saved_beside_it(tmp_path):
+    book = tmp_path / 'Book.txt'
+    book.write_text('Old', encoding='utf-8')
+    held = _hold_without_sharing(book)
+    try:
+        location = write_text_output(str(book), [(1, 'One', 'New')], False)
+    finally:
+        held()
+    assert Path(location).name == 'Book (new).txt'
+    assert Path(location).read_text(encoding='utf-8') == 'New'
+
+
+def _hold_without_sharing(path):
+    """Open a file the way some readers do, letting nobody else write or delete it; returns the closer."""
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0x1, None, 3, 0x80, None)  # read, share read only
+    assert handle != wintypes.HANDLE(-1).value
+    return lambda: kernel.CloseHandle(wintypes.HANDLE(handle))
 
 
 def test_separate_txt_rejects_filesystem_root_as_book_folder(tmp_path):
