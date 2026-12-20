@@ -263,6 +263,8 @@ public struct DownloadPipeline: Sendable {
     public var retryPause: TimeInterval = 5
     public var onBook: (@Sendable ([ChapterRef]) -> Void)?
     public var onChapter: (@Sendable (ChapterResult) -> Void)?
+    /// OCR for kpage novels served as page images (the app's; none in tests).
+    public var ocr: (any PageOcrProviding)?
 
     /// At most this many retry passes over failed chapters (fewer when Retries is set lower).
     public static let maxRetryPasses = 3
@@ -283,7 +285,7 @@ public struct DownloadPipeline: Sendable {
         // The retry count is the same for every source, so the client does not depend on which engine reads the book.
         let client = http ?? URLSessionHTTPClient(settings: settings.shared, logger: logger)
         let started = Date()
-        let context = SourceContext(http: client, web: web, secrets: secrets, settings: settings, logger: logger)
+        let context = SourceContext(http: client, web: web, secrets: secrets, settings: settings, logger: logger, ocr: ocr)
 
         // The site engines (built-in scraper, novel-downloader rules, WebToEpub) are tried in the
         // user's order; the adapter that read the book also reads its chapters.

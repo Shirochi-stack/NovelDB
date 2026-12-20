@@ -190,6 +190,32 @@ fun MiniRangeField(from: Int?, to: Int?, list: String, placeholder: String, widt
  * A small bordered number box. `text` is what the model holds ("" for none); `onChange` gets
  * the parsed value, or null when the box is empty.
  */
+/** A one-line text box in the compact style; leaving it (or Done) saves what it shows. */
+@Composable
+fun MiniTextField(value: String, placeholder: String, width: Int = 220, onChange: (String) -> Unit) {
+    var text by remember(value) { mutableStateOf(value) }
+    var focused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    Surface(shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
+        Box(Modifier.width(width.dp).height(32.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
+            if (text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+            BasicTextField(
+                value = text,
+                onValueChange = { new -> text = new },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { state ->
+                    if (focused && !state.isFocused) onChange(text.trim())
+                    focused = state.isFocused
+                },
+            )
+        }
+    }
+}
+
 @Composable
 fun MiniNumberField(value: String, placeholder: String, decimal: Boolean, width: Int = 56, error: Boolean = false, onChange: (String) -> Unit) {
     var text by remember(value) { mutableStateOf(value) }

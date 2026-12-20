@@ -326,6 +326,13 @@ data class KpageSettings(
     val keepFiller: Boolean = false,
     val dedupeImages: Boolean = false,
     val dedupeLeadingImages: Int = 2,
+    /** Novels served as page images: read their text pages with OCR (see `KpageOcr`). */
+    val ocrPages: Boolean = false,
+    /** One of [OcrModels.KEYS]; a Hugging Face id in [ocrCustomModel] is used instead when set. */
+    val ocrModel: String = OcrModels.DEFAULT,
+    val ocrCustomModel: String = "",
+    /** Remove the title card each OCR chapter opens with ("<novel> 002화"); its title takes its place. */
+    val ocrTitleCard: Boolean = true,
 )
 
 @Serializable

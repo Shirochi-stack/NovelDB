@@ -37,7 +37,8 @@ struct KpageImageFile: Equatable {
 enum KpageViewerOutcome: Equatable {
     case locked(reason: String)
     case unavailable(reason: String)
-    case images([KpageImageFile])
+    /// `readType` "Scroll" is a webtoon; "Both" (page turning) may be a novel typeset into pictures.
+    case images([KpageImageFile], readType: String = "")
     /// `keys` holds each file's AES key (base64url), "" where a file is plain JSON.
     case text(baseURL: String, secureURLs: [String], keys: [String] = [])
 }
@@ -352,7 +353,7 @@ enum KpageParsing {
                     filename: WebRegex.capture("filename=([^&]+)", in: url) ?? "",
                     key: KpageJSON.string(map["decryptKey"] ?? map["decrypt_key"])))
             }
-            return .images(files)
+            return .images(files, readType: KpageJSON.string(imageData["readType"] ?? imageData["read_type"]))
         }
 
         var urls: [String] = []
@@ -787,7 +788,7 @@ enum KpageParsing {
 
     // MARK: Duplicate boilerplate images
 
-    private static func removeImagePage(_ html: String, filename: String) -> String {
+    static func removeImagePage(_ html: String, filename: String) -> String {
         let escaped = NSRegularExpression.escapedPattern(for: WebHTML.escape(filename))
         let wrapper = "\\s*<div class=\"kpage-image-page\"[^>]*>\\s*<img\\b[^>]*\\bsrc=[\"']\(escaped)[\"'][^>]*/?>\\s*</div>"
         var result = WebRegex.replace(wrapper, in: html, with: "", options: [.caseInsensitive])

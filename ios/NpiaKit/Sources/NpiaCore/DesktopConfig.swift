@@ -123,6 +123,11 @@ public enum DesktopConfig {
         s.sources.kpage.keepFiller = bool(kpageKey("keep_filler")) ?? s.sources.kpage.keepFiller
         s.sources.kpage.dedupeImages = bool(kpageKey("dedupe_images")) ?? s.sources.kpage.dedupeImages
         s.sources.kpage.dedupeLeadingImages = int(kpageKey("dedupe_leading_images")) ?? s.sources.kpage.dedupeLeadingImages
+        s.sources.kpage.ocrPages = bool(kpageKey("ocr_pages")) ?? s.sources.kpage.ocrPages
+        if let model = kpageKey("ocr_model") as? String, !model.isEmpty { s.sources.kpage.ocrModel = model }
+        s.sources.kpage.ocrCustomModel = ((kpageKey("ocr_custom_model") as? String) ?? s.sources.kpage.ocrCustomModel)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        s.sources.kpage.ocrTitleCard = bool(kpageKey("ocr_title_card")) ?? s.sources.kpage.ocrTitleCard
         s.sources.ntkNpiaCover = bool(c["ext_ntk_npia_cover"] ?? c["ext_ntk_\(legacyNpia)_cover"]) ?? s.sources.ntkNpiaCover
         s.sources.nwebStoreCover = bool(c["ext_syosetu_amazon_cover"]) ?? s.sources.nwebStoreCover
         s.sources.koboHorizontalLayout = bool(c["ext_kobo_horizontal_layout"]) ?? s.sources.koboHorizontalLayout
@@ -256,6 +261,10 @@ public enum DesktopConfig {
         c["ext_kpage_keep_filler"] = s.sources.kpage.keepFiller
         c["ext_kpage_dedupe_images"] = s.sources.kpage.dedupeImages
         c["ext_kpage_dedupe_leading_images"] = s.sources.kpage.dedupeLeadingImages
+        c["ext_kpage_ocr_pages"] = s.sources.kpage.ocrPages
+        c["ext_kpage_ocr_model"] = s.sources.kpage.ocrModel
+        c["ext_kpage_ocr_custom_model"] = s.sources.kpage.ocrCustomModel
+        c["ext_kpage_ocr_title_card"] = s.sources.kpage.ocrTitleCard
         c["ext_ntk_npia_cover"] = s.sources.ntkNpiaCover
         c["ext_syosetu_amazon_cover"] = s.sources.nwebStoreCover
         c["ext_kobo_horizontal_layout"] = s.sources.koboHorizontalLayout

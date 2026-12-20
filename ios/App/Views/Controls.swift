@@ -175,6 +175,39 @@ struct CompactStepper: View {
     }
 }
 
+/// kpage OCR: the model to read pages with, or a custom Hugging Face model id that replaces it.
+struct OcrModelOptions: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let kpage = model.settings.sources.kpage
+        let custom = !kpage.ocrCustomModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        VStack(alignment: .leading, spacing: 6) {
+            Text("OCR model (downloads on first use)").font(.caption).foregroundStyle(.secondary)
+            FlowLayout(spacing: 8) {
+                ForEach(OcrModels.keys, id: \.self) { key in
+                    ChipToggle(title: OcrModels.label(key), isOn: Binding(
+                        get: { !custom && model.settings.sources.kpage.ocrModel == key },
+                        set: { if $0 { model.settings.sources.kpage.ocrModel = key } }))
+                        .disabled(custom)
+                        .opacity(custom ? 0.5 : 1)
+                }
+            }
+            HStack(spacing: 6) {
+                Text("Custom model id").font(.caption).foregroundStyle(.secondary)
+                TextField("Hugging Face owner/name", text: Binding(
+                    get: { model.settings.sources.kpage.ocrCustomModel },
+                    set: { model.settings.sources.kpage.ocrCustomModel = $0 }))
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.subheadline)
+                    .textFieldStyle(.roundedBorder)
+            }
+        }
+    }
+}
+
 /// A small labelled decimal box ("Min [0.5]").
 struct CompactDecimal: View {
     let title: String

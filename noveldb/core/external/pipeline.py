@@ -191,13 +191,15 @@ class ExternalPipelineMixin:
         self._msg_queue.put(("log", text))
 
     def _kpage_ocr_choice(self):
-        """(model, custom id) when kpage novel pages are read with OCR, else None."""
+        """(model, custom id, remove title card) when kpage novel pages are read with OCR, else None."""
         enabled = getattr(self, "_var_kpage_ocr_pages", None)
         if not (enabled and enabled.get()):
             return None
         model = getattr(self, "_var_kpage_ocr_model", None)
         custom = getattr(self, "_var_kpage_ocr_custom_model", None)
-        return (model.get() if model else "") or "qota", (custom.get() if custom else "") or ""
+        card = getattr(self, "_var_kpage_ocr_title_card", None)
+        return ((model.get() if model else "") or "qota", (custom.get() if custom else "") or "",
+                bool(card.get()) if card is not None else True)
 
     def _apply_scraper_options(self):
         """Copy current dialog options into the scraper instance."""

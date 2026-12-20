@@ -4,7 +4,9 @@ import com.shirochi.npia.core.BookInfo
 import com.shirochi.npia.core.ChapterContent
 import com.shirochi.npia.core.ChapterRef
 import com.shirochi.npia.core.ChapterResult
+import com.shirochi.npia.core.ImageRef
 import com.shirochi.npia.core.LogLevel
+import com.shirochi.npia.core.PageOcrProviding
 import com.shirochi.npia.core.SourceAdapter
 import com.shirochi.npia.core.SourceContext
 import com.shirochi.npia.core.SourceException
@@ -16,11 +18,14 @@ import com.shirochi.npia.core.WebProfile
 import com.shirochi.npia.core.evaluate
 import com.shirochi.npia.core.waitFor
 import com.shirochi.npia.core.withPage
+import com.shirochi.npia.sources.websupport.WebHtml
 import com.shirochi.npia.sources.websupport.WebRegex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import com.shirochi.npia.core.parseConcurrently
 import kotlinx.coroutines.sync.Semaphore
@@ -77,6 +82,7 @@ class KpageAdapter : SourceAdapter {
         val seriesId = KpageParsing.seriesId(url) ?: throw SourceException.UnsupportedUrl(url)
         context.logger.log(LogLevel.INFO, "[kpage] Navigating to: $url")
         claimed.remove(seriesId)  // a new download asks again for the book's gift and waiting tickets
+        ocrUnavailable = null
 
         val aboutUrl: String? = runCatching {
             val uri = URI(url)
@@ -154,14 +160,16 @@ class KpageAdapter : SourceAdapter {
     // Chapters
 
     override suspend fun parseChapter(ref: ChapterRef, book: BookInfo, context: SourceContext): ChapterResult =
-        readChapter(ref, context, 0)
+        readChapter(ref, book, context, 0)
 
     /** Concurrent like the default, plus the optional cross-chapter duplicate image removal. */
     override suspend fun parseChapters(refs: List<ChapterRef>, book: BookInfo, context: SourceContext): List<ChapterResult> {
         val options = context.settings.sources.kpage
         val leading = if (options.dedupeImages) options.dedupeLeadingImages.coerceIn(1, 10) else 0
 
-        val ordered = parseConcurrently(refs, context) { ref -> readChapter(ref, context, leading) }
+        val read = parseConcurrently(refs, context) { ref -> readChapter(ref, book, context, leading) }
+        // Every OCR episode starts with the book's cover: it stays in the first chapter only.
+        val ordered = if (options.ocrPages) dropRepeatedCovers(read) else read
         if (leading <= 0) return ordered
 
         val contents = ordered.mapNotNull { (it as? ChapterResult.Content)?.content }
@@ -176,7 +184,7 @@ class KpageAdapter : SourceAdapter {
         }
     }
 
-    private suspend fun readChapter(ref: ChapterRef, context: SourceContext, leadingImageBytes: Int): ChapterResult {
+    private suspend fun readChapter(ref: ChapterRef, book: BookInfo, context: SourceContext, leadingImageBytes: Int): ChapterResult {
         if (context.shared(id).skipPaid && ref.isPaid) {
             return ChapterResult.Refused(ref, "Paid episode skipped (skip paid is on).")
         }
@@ -225,6 +233,11 @@ class KpageAdapter : SourceAdapter {
                     }
                     for ((position, bytes) in decoded) images[position] = images[position].copy(data = bytes)
                 }
+                val options = context.settings.sources.kpage
+                val ocr = context.ocr
+                if (options.ocrPages && ocr != null && !outcome.readType.equals("scroll", ignoreCase = true)) {
+                    ocrChapter(ref, book, images, context, ocr)?.let { return it }
+                }
                 if (leadingImageBytes > 0) {
                     for (position in 0 until minOf(leadingImageBytes, images.size)) {
                         if (images[position].data != null) continue
@@ -264,6 +277,123 @@ class KpageAdapter : SourceAdapter {
                     ChapterResult.Content(ChapterContent(titled, output.html))
                 }
             }
+        }
+    }
+
+    // OCR
+
+    /** Why OCR could not start in this download (said once), or null. */
+    @Volatile
+    private var ocrUnavailable: String? = null
+
+    /** Each OCR chapter's cover page (its first page, when that is a picture): fingerprint and file name. */
+    private val coverPages = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+
+    /**
+     * A novel chapter served as page images, its text pages read by OCR (see [KpageOcr]). Text pages
+     * become paragraphs; pictures stay images in their place, with their bytes. Null when OCR cannot
+     * run or no page held text: the chapter is then kept as images.
+     */
+    private suspend fun ocrChapter(
+        ref: ChapterRef, book: BookInfo, pages: MutableList<ImageRef>, context: SourceContext, ocr: PageOcrProviding,
+    ): ChapterResult? {
+        if (ocrUnavailable != null) return null
+        val options = context.settings.sources.kpage
+        val log = { text: String -> context.logger.log(LogLevel.INFO, text) }
+        val recognizer = try {
+            ocr.recognizer(options.ocrModel, options.ocrCustomModel, log)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val reason = e.message ?: e.toString()
+            ocrUnavailable = reason
+            context.logger.log(LogLevel.WARNING, "[kpage] OCR is unavailable, so page images are kept: $reason")
+            return null
+        }
+        for (position in pages.indices) {
+            if (pages[position].data != null) continue
+            val bytes = fetchImageBytes(pages[position].url, context) ?: fetchImageBytes(pages[position].url, context)
+            if (bytes == null) {
+                log("[kpage] OCR: page ${position + 1} of ${ref.title} could not be downloaded; the chapter is kept as images.")
+                return null
+            }
+            pages[position] = pages[position].copy(data = bytes)
+        }
+        val started = System.nanoTime()
+        var reported = started
+        log("[kpage] OCR: reading ${pages.size} page(s) of ${ref.title}...")
+        val blocks = mutableListOf<Any>()  // List<KpageOcr.PageText> runs and ImageRef pictures, in page order
+        val pictures = mutableListOf<ImageRef>()
+        var texts = 0
+        var cover: Pair<String, String>? = null
+        for ((index, page) in pages.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            if (System.nanoTime() - reported >= 5_000_000_000L) {
+                // Slow pages (a big model, a slow phone): show it is still going.
+                reported = System.nanoTime()
+                log("[kpage] OCR: ${ref.title}: page ${index + 1}/${pages.size} (${(reported - started) / 1_000_000_000}s)")
+            }
+            val picture = ocr.decode(page.data!!)
+            val found = picture?.let {
+                try {
+                    KpageOcr.readPage(recognizer, it)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("[kpage] OCR failed on page ${index + 1} of ${ref.title} (${e.message}); it is kept as a picture.")
+                    null
+                }
+            }
+            if (found == null) {
+                if (index == 0 && picture != null) cover = KpageOcr.pagePrint(picture) to page.filename
+                pictures += page
+                blocks.add(page)
+            } else {
+                texts++
+                // Consecutive text pages are one run: a paragraph can go on over the page turn.
+                @Suppress("UNCHECKED_CAST")
+                val run = blocks.lastOrNull() as? MutableList<KpageOcr.PageText>
+                if (run != null) run.add(found) else blocks.add(mutableListOf(found))
+            }
+        }
+        if (texts == 0) return null
+        val html = StringBuilder()
+        var first = true
+        for (block in blocks) {
+            if (block is ImageRef) {
+                html.append("<div class=\"kpage-image-page\" style=\"margin:0 auto 0.5rem\"><img src=\"")
+                    .append(WebHtml.escape(block.filename)).append("\" alt=\"").append(WebHtml.escape(ref.title))
+                    .append("\" style=\"display:block;max-width:100%;height:auto;margin:0 auto\"/></div>\n")
+                continue
+            }
+            @Suppress("UNCHECKED_CAST")
+            var paragraphs = KpageOcr.joinPages(block as List<KpageOcr.PageText>)
+            if (first && options.ocrTitleCard) {
+                // The title card the episode opens with ("<novel> 002화"): the chapter has its title already.
+                paragraphs = paragraphs.drop(KpageOcr.titleCard(paragraphs, book.title, listOf(ref.title)))
+            }
+            first = false
+            for (paragraph in paragraphs) html.append("<p>").append(WebHtml.escape(paragraph)).append("</p>\n")
+        }
+        cover?.let { coverPages[ref.id] = it } ?: coverPages.remove(ref.id)
+        log("[kpage] OCR: ${ref.title}: $texts text page(s), ${pictures.size} picture(s) (${(System.nanoTime() - started) / 1_000_000_000}s)")
+        return ChapterResult.Content(ChapterContent(ref, html.toString(), pictures))
+    }
+
+    /** The cover page repeated at the start of later OCR chapters is removed from them (reading order). */
+    private fun dropRepeatedCovers(results: List<ChapterResult>): List<ChapterResult> {
+        val seen = mutableListOf<String>()
+        return results.map { result ->
+            val content = (result as? ChapterResult.Content)?.content ?: return@map result
+            val (print, filename) = coverPages[content.ref.id] ?: return@map result
+            if (seen.none { KpageOcr.samePrint(it, print) }) {
+                seen += print
+                return@map result
+            }
+            ChapterResult.Content(content.copy(
+                html = KpageParsing.removeImagePage(content.html, filename),
+                images = content.images.filter { it.filename != filename },
+            ))
         }
     }
 

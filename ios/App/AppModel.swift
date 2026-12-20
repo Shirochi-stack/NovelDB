@@ -82,6 +82,10 @@ final class AppModel {
     let secrets: any SecretStore = KeychainSecretStore()
     /// The web engine downloads and the sign-in browser share.
     let web = WKWebEngine()
+    /// kpage OCR: its models download into Application Support on first use and stay loaded.
+    let ocr: any PageOcrProviding = OnnxPageOcr(
+        root: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ocr-models", isDirectory: true))
     let background = BackgroundActivity()
     /// Bumped when a sign-in or sign-out ends, so the Enter App screen reads the sessions again.
     private(set) var sessionVersion = 0
@@ -371,6 +375,7 @@ final class AppModel {
         if job.libraryTarget != nil { try? FileManager.default.createDirectory(at: jobDirectory, withIntermediateDirectories: true) }
         let live = job.libraryTarget.map { LibraryLive.begin(outputDirectory.appendingPathComponent($0), referer: job.url.absoluteString) }
         var configuredPipeline = DownloadPipeline(web: web, secrets: secrets, outputDirectory: jobDirectory, logger: logger)
+        configuredPipeline.ocr = ocr
         configuredPipeline.onBook = { live?.book($0) }
         configuredPipeline.onChapter = { live?.chapter($0) }
         let pipeline = configuredPipeline

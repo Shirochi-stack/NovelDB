@@ -90,6 +90,7 @@ dependencies {
     implementation(project(":net"))
     implementation(project(":webengine"))
     implementation(project(":images"))
+    implementation(libs.onnxruntime.android)  // kpage OCR
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

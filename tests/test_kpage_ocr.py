@@ -223,3 +223,38 @@ def test_settings_round_trip():
     back = desktop_config.import_config(desktop_config.export_config(settings), AppSettings())
     assert (back.sources.kpage.ocr_pages, back.sources.kpage.ocr_model, back.sources.kpage.ocr_custom_model) == (
         True, "paddleocr-vl", "a/b")
+
+
+def test_title_cards_from_real_episodes_are_found():
+    druid = "사상 최강의 드루이드"
+    # Title and episode in brackets; the author's own chapter name under it stays.
+    assert k.title_card(["사상 최강의 드루이드 (3)", "게임이 과연 돈이 될까 (2)", "무시무시한 덩치에서"],
+                        druid, ["사상 최강의 드루이드 (3)"]) == 1
+    # Title and a zero-padded episode with 화 on one line; "1. ..." is the chapter name.
+    assert k.title_card(["나 빼고 다 뉴비 002화", "1. 마나소드 오프라인!", "본문"], "나 빼고 다 뉴비",
+                        ["나 빼고 다 뉴비 2화"]) == 1
+    # Title alone, then volume and episode on the next line.
+    assert k.title_card(["SSS급 뽑기 플레이어", "- 1권 5화", "본문"], "SSS급 뽑기 플레이어",
+                        ["SSS급 뽑기 플레이어 5화"]) == 2
+    # The marker on the third line takes the second with it.
+    assert k.title_card(["SSS급 뽑기 플레이어", "부제", "5화", "본문"], "SSS급 뽑기 플레이어", []) == 3
+    # A bare episode number.
+    assert k.title_card(["002", "본문"], "아무 소설", []) == 1
+    # A title with no marker after it stays, and so does a chapter that opens with prose.
+    assert k.title_card(["SSS급 뽑기 플레이어", "본문이 이어진다.", "더 많은 본문"], "SSS급 뽑기 플레이어", []) == 0
+    assert k.title_card(["나는 돈을 많이 벌어야 한다.", "3"], druid, ["사상 최강의 드루이드 (1)"]) == 0
+    # A misread character in the title still counts.
+    assert k.title_card(["사상 최강의 드르이드 (3)", "본문"], druid, []) == 1
+    # OCR dropped the opening bracket.
+    assert k.title_card(["사상 최강의 드루이드 3)", "본문"], druid, []) == 1
+
+
+def test_episode_markers():
+    for line in ("002", "002화", "(3)", "제3화", "#3", "EP.3", "- 1권 5화", "1권 5화", "3회"):
+        assert k.is_number_line(line), line
+    for line in ("1. 마나소드 오프라인!", "게임이 과연 돈이 될까 (2)", "3명이 왔다.", ""):
+        assert not k.is_number_line(line), line
+
+
+def test_the_title_card_setting_changes_the_cache_stamp():
+    assert k.read_stamp("qota") != k.read_stamp("qota", "", False)

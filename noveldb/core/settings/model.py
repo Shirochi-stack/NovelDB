@@ -269,6 +269,8 @@ class KpageSettings:
     ocr_pages: bool = False
     ocr_model: str = "qota"
     ocr_custom_model: str = ""
+    # Remove the title card each OCR chapter opens with ("<novel> 002화"); its title takes its place.
+    ocr_title_card: bool = True
 
 
 @dataclass(frozen=True)

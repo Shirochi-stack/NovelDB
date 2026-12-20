@@ -57,6 +57,7 @@ import com.shirochi.npia.core.AppSettings
 import com.shirochi.npia.core.ChapterRangeText
 import com.shirochi.npia.core.EngineSettings
 import com.shirochi.npia.core.ImageFormat
+import com.shirochi.npia.core.OcrModels
 import com.shirochi.npia.core.OutputFormat
 import com.shirochi.npia.core.SharedSettings
 import com.shirochi.npia.core.SiteOptOuts
@@ -340,11 +341,35 @@ fun SourceOptions(source: SourceId, draft: AppSettings, onChange: (AppSettings) 
                     ToggleChip("Skip last page", s.kpage.skipLastPage) { onChange(draft.copy(sources = s.copy(kpage = s.kpage.copy(skipLastPage = it)))) }
                     ToggleChip("Keep filler", s.kpage.keepFiller) { onChange(draft.copy(sources = s.copy(kpage = s.kpage.copy(keepFiller = it)))) }
                     ToggleChip("Dedupe images", s.kpage.dedupeImages) { onChange(draft.copy(sources = s.copy(kpage = s.kpage.copy(dedupeImages = it)))) }
+                    // Novels served as page images: their text pages are read into text.
+                    ToggleChip("OCR novel pages", s.kpage.ocrPages) { onChange(draft.copy(sources = s.copy(kpage = s.kpage.copy(ocrPages = it)))) }
+                    if (s.kpage.ocrPages) {
+                        ToggleChip("Remove title card", s.kpage.ocrTitleCard) { onChange(draft.copy(sources = s.copy(kpage = s.kpage.copy(ocrTitleCard = it)))) }
+                    }
                 }
                 SourceOptionGroup.NTK_COVER ->
                     ToggleChip("Prefer source cover", s.ntkNpiaCover) { onChange(draft.copy(sources = s.copy(ntkNpiaCover = it))) }
                 SourceOptionGroup.KOBO_LAYOUT ->
                     ToggleChip("Horizontal Japanese text", s.koboHorizontalLayout) { onChange(draft.copy(sources = s.copy(koboHorizontalLayout = it))) }
+            }
+        }
+    }
+    if (SourceOptionGroup.KPAGE in groups && s.kpage.ocrPages) {
+        val custom = s.kpage.ocrCustomModel.isNotBlank()
+        MiniLabel("OCR model (downloads on first use)", Modifier.padding(start = 16.dp, top = 4.dp))
+        ChipFlow {
+            for (key in OcrModels.KEYS) {
+                ToggleChip(OcrModels.label(key), !custom && s.kpage.ocrModel == key, enabled = !custom) {
+                    onChange(draft.copy(sources = s.copy(kpage = s.kpage.copy(ocrModel = key))))
+                }
+            }
+        }
+        FieldFlow {
+            FieldGroup {
+                MiniLabel("Custom model id")
+                MiniTextField(s.kpage.ocrCustomModel, "Hugging Face owner/name") {
+                    onChange(draft.copy(sources = s.copy(kpage = s.kpage.copy(ocrCustomModel = it))))
+                }
             }
         }
     }

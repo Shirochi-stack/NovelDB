@@ -239,12 +239,13 @@ def join_pages(pages: list[PageText]) -> list[str]:
     return out
 
 
-LAYOUT = 2  # raised when OCR chapters are laid out differently: cached ones are read again
+LAYOUT = 3  # raised when OCR chapters are laid out differently: cached ones are read again
 
 
-def read_stamp(model: str, custom_id: str = "") -> str:
-    """What a cached OCR chapter records: the model that read it and the layout it was made with."""
-    return f"{resolve(model, custom_id).key}#layout{LAYOUT}"
+def read_stamp(model: str, custom_id: str = "", title_card: bool = True) -> str:
+    """What a cached OCR chapter records: the model that read it and the layout it was made with
+    (a chapter made with the title-card setting the other way is read again too)."""
+    return f"{resolve(model, custom_id).key}#layout{LAYOUT}" + ("" if title_card else "#card")
 
 
 def page_print(image_bytes: bytes) -> str:
@@ -275,6 +276,52 @@ def is_title(paragraph: str, title: str) -> bool:
     import difflib
 
     return a == b or difflib.SequenceMatcher(None, a, b).ratio() >= 0.85
+
+
+# An episode marker: "002", "3화", "제3화", "(3)", "#3", "EP.3", "1권 5화", "- 1권 5화".
+# A bracket OCR misses ("드루이드 3)") still counts.
+_MARK = r"(?:ep\.?\s*|#\s*)?\(?\s*(?:제\s*)?\d+\s*(?:권|화|회|장|부|편)?\s*\)?"
+_MARKS = rf"{_MARK}(?:[\s,·]*{_MARK})*"
+_NUMBER_LINE = re.compile(rf"^[\s\-–—~·:]*{_MARKS}[\s.]*$", re.I)
+_NUMBER_TAIL = re.compile(rf"^(.*?)[\s\-–—~·:]*({_MARKS})[\s.]*$", re.I)
+
+
+def is_number_line(text: str) -> bool:
+    """True for a line that is only an episode marker ("002화", "(3)", "- 1권 5화")."""
+    return bool(_NUMBER_LINE.match(text or ""))
+
+
+def _title_with_number(text: str, titles: list[str]) -> bool:
+    match = _NUMBER_TAIL.match(text or "")
+    return bool(match and match.group(1).strip()) and any(is_title(match.group(1), title) for title in titles)
+
+
+def title_card(paragraphs: list[str], novel_title: str, chapter_titles=()) -> int:
+    """How many of a chapter's first lines are the title card each episode starts with (0 to 3).
+
+    Authors open every episode with the novel's title, numbered on the same line ("나 빼고 다 뉴비
+    002화", "사상 최강의 드루이드 (3)") or on a line of its own ("SSS급 뽑기 플레이어" / "- 1권
+    5화"), or with a bare number ("002"). The chapter already has its title, so these go. Up to the
+    first three lines are looked at: the card runs from a line naming the novel to the last of them
+    that is an episode marker. A novel title with no marker after it is kept, and so is the
+    author's own chapter name under the card ("1. 마나소드 오프라인!").
+    """
+    head = [text for text in paragraphs[:3]]
+    if not head:
+        return 0
+    first = head[0]
+    if is_number_line(first):
+        return 1
+    chapter_titles = [title for title in chapter_titles if title]
+    numbered = any(is_title(first, title) for title in chapter_titles) or \
+        _title_with_number(first, [novel_title, *chapter_titles] if novel_title else chapter_titles)
+    if not numbered and not (novel_title and is_title(first, novel_title)):
+        return 0
+    last = 0 if numbered else -1
+    for index in (1, 2):
+        if index < len(head) and is_number_line(head[index]):
+            last = index
+    return last + 1
 
 
 def paragraphs(lines: list[Line]) -> list[str]:

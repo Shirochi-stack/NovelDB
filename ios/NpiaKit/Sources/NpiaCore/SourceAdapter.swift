@@ -17,15 +17,19 @@ public struct SourceContext: Sendable {
     /// image's log line then (and the chapter's progress lines), while the chapters are still being
     /// read; without the report the image shows up only at the image step.
     public var onImage: @Sendable (ChapterRef, Int, Int, String, Int, TimeInterval) -> Void = { _, _, _, _, _, _ in }
+    /// OCR for kpage novels served as page images; nil where the app has none (tests, the Catalog).
+    public var ocr: (any PageOcrProviding)?
 
     public init(http: any HTTPFetching, web: any WebEngineProviding, secrets: any SecretStore, settings: AppSettings,
-                logger: any JobLogging = NullLogger(), onChapter: @escaping @Sendable (ChapterResult) -> Void = { _ in }) {
+                logger: any JobLogging = NullLogger(), onChapter: @escaping @Sendable (ChapterResult) -> Void = { _ in },
+                ocr: (any PageOcrProviding)? = nil) {
         self.http = http
         self.web = web
         self.secrets = secrets
         self.settings = settings
         self.logger = logger
         self.onChapter = onChapter
+        self.ocr = ocr
         self.onChapterTiming = { _, _ in }
     }
 

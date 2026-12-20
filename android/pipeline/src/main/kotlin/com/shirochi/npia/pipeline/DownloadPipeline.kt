@@ -102,6 +102,8 @@ class DownloadPipeline(
     private val generateOnStop: (() -> Boolean)? = null,
     private val onBook: ((List<ChapterRef>) -> Unit)? = null,
     private val onChapter: ((ChapterResult) -> Unit)? = null,
+    /** OCR for kpage novels served as page images (the app's; none in tests). */
+    private val ocr: com.shirochi.npia.core.PageOcrProviding? = null,
 ) {
     @Volatile
     private var outputStopped = false
@@ -164,7 +166,7 @@ class DownloadPipeline(
         val adapter = SourceCatalog.require(url, settings.engines)
         val requested = settings.effective(SourceCatalog.adapterFor(url)?.id ?: adapter.id)
         val http = httpFactory(settings.effective(adapter.id))
-        val context = SourceContext(http, web, secrets, settings, logger)
+        val context = SourceContext(http, web, secrets, settings, logger, ocr = ocr)
         val first = settings.effective(adapter.id)
         logger.log(LogLevel.INFO, "Starting ${adapter.id.raw} download: $url")
         logger.log(
@@ -609,7 +611,7 @@ class DownloadPipeline(
     ): SourceContext {
         val done = AtomicInteger()
         val starts = ConcurrentHashMap<String, Long>()
-        return SourceContext(base.http, base.web, base.secrets, base.settings, base.logger,
+        return SourceContext(base.http, base.web, base.secrets, base.settings, base.logger, ocr = base.ocr,
             onChapterStarted = { ref -> if (base.settings.shared.chapterTiming) starts[ref.id] = System.nanoTime() },
             // An image a source downloads itself while reading a chapter gets its log line as it arrives.
             onImage = { ref, position, total, filename, bytes, seconds -> prefetch?.arrived(ref, position, total, filename, bytes, seconds) },

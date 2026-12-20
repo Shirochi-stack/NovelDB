@@ -262,8 +262,33 @@ public struct KpageSettings: Codable, Sendable, Equatable {
     public var keepFiller = false
     public var dedupeImages = false
     public var dedupeLeadingImages = 2
+    /// Novels served as page images: read their text pages with OCR (see `KpageOcr`).
+    public var ocrPages = false
+    /// One of `OcrModels.keys`; a Hugging Face id in `ocrCustomModel` is used instead when set.
+    public var ocrModel = OcrModels.defaultKey
+    public var ocrCustomModel = ""
+    /// Remove the title card each OCR chapter opens with ("<novel> 002화"); the chapter title stands in.
+    public var ocrTitleCard = true
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case skipLastPage, keepFiller, dedupeImages, dedupeLeadingImages
+        case ocrPages, ocrModel, ocrCustomModel, ocrTitleCard
+    }
+
+    /// Every key is optional, so settings stored before a field existed still decode.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        skipLastPage = try container.decodeIfPresent(Bool.self, forKey: .skipLastPage) ?? skipLastPage
+        keepFiller = try container.decodeIfPresent(Bool.self, forKey: .keepFiller) ?? keepFiller
+        dedupeImages = try container.decodeIfPresent(Bool.self, forKey: .dedupeImages) ?? dedupeImages
+        dedupeLeadingImages = try container.decodeIfPresent(Int.self, forKey: .dedupeLeadingImages) ?? dedupeLeadingImages
+        ocrPages = try container.decodeIfPresent(Bool.self, forKey: .ocrPages) ?? ocrPages
+        ocrModel = try container.decodeIfPresent(String.self, forKey: .ocrModel) ?? ocrModel
+        ocrCustomModel = try container.decodeIfPresent(String.self, forKey: .ocrCustomModel) ?? ocrCustomModel
+        ocrTitleCard = try container.decodeIfPresent(Bool.self, forKey: .ocrTitleCard) ?? ocrTitleCard
+    }
 }
 
 public struct SourceOptions: Codable, Sendable, Equatable {

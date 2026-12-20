@@ -149,6 +149,9 @@ class DownloadManager(private val app: Application) {
 
     private val running = ConcurrentHashMap<String, Job>()
 
+    /** kpage OCR: its models download into the app's files on first use and stay loaded. */
+    private val pageOcr = AndroidPageOcr(File(app.filesDir, "ocr-models"))
+
     /** The running jobs' pipelines: a second Stop ends the files a stopped download is generating. */
     private val pipelines = ConcurrentHashMap<String, DownloadPipeline>()
 
@@ -496,6 +499,7 @@ class DownloadManager(private val app: Application) {
             generateOnStop = { job.libraryTarget == null && !job.uploadChapters && _settings.value.shared.generateOnStop },
             onBook = live?.let { it::book },
             onChapter = live?.let { it::chapter },
+            ocr = pageOcr,
         )
         pipelines[id] = pipeline
         running[id] = scope.launch {
@@ -716,7 +720,7 @@ class DownloadManager(private val app: Application) {
     fun sourceContext(logger: JobLogging = NullLogger, maxRetries: Int = 1): SourceContext =
         SourceContext(
             OkHttpFetcher(cookieJar = web.cookieJar(), maxRetries = maxRetries, minTimeoutSeconds = _settings.value.shared.requestTimeoutSeconds.toLong()),
-            web, secrets, _settings.value, logger,
+            web, secrets, _settings.value, logger, ocr = pageOcr,
         )
 
     /** Signs in with the saved npia account in the background and reports the result as a message. */

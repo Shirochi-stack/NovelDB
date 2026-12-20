@@ -17082,6 +17082,7 @@ async (ids) => {
 
         self.log(f"[Kpage] Title: {title}, Author: {author}, "
                  f"Episodes: {total_episodes}")
+        self._kpage_book_title = title  # OCR spots the title card each episode starts with
 
         # --- Fetch episode list via BFF API ---
         # The DOM only shows ~5-6 episodes initially and expanding is
@@ -17284,7 +17285,8 @@ async (ids) => {
         from noveldb.core.external import kpage_ocr
         from noveldb.core.external.image_crypto import decrypt_image, split_image_key
 
-        model, custom = self.kpage_ocr
+        model, custom, *rest = self.kpage_ocr
+        self.kpage_ocr_title_card = bool(rest[0]) if rest else True
         if getattr(self, '_kpage_ocr_broken', None) == (model, custom):
             return None
         try:
@@ -17358,14 +17360,18 @@ async (ids) => {
         first = True
         for kind, value in blocks:
             if kind == 'text':
-                for paragraph in kpage_ocr.join_pages(value):
-                    # The chapter's first line is its title: a heading in the EPUB; the text
-                    # file prints the title above the chapter already, so it is left out there.
-                    if first and any(kpage_ocr.is_title(paragraph, title) for title in titles):
-                        first = False
-                        html_parts.append(f'<h1>{html.escape(paragraph)}</h1>')
-                        continue
-                    first = False
+                paragraphs = kpage_ocr.join_pages(value)
+                if first and getattr(self, 'kpage_ocr_title_card', True):
+                    # The title card the episode opens with ("<novel> 002화", "<novel>" /
+                    # "- 1권 5화"): the chapter's own title takes its place in the EPUB (kpage
+                    # chapters have no heading of their own there); the text file prints the
+                    # title above each chapter already.
+                    card = kpage_ocr.title_card(paragraphs, getattr(self, '_kpage_book_title', '') or '', titles)
+                    if card:
+                        paragraphs = paragraphs[card:]
+                        html_parts.append(f'<h1>{html.escape(name)}</h1>')
+                first = False
+                for paragraph in paragraphs:
                     html_parts.append(f'<p>{html.escape(paragraph)}</p>')
                     text_parts.append(paragraph)
             else:
@@ -17387,7 +17393,7 @@ async (ids) => {
             '_kpageImageKeys': True,
             '_kpageReadType': built.get('_kpageReadType') or '',
             # The model that read it: a cached chapter read another way is read again.
-            '_kpageOcr': kpage_ocr.read_stamp(model, custom),
+            '_kpageOcr': kpage_ocr.read_stamp(model, custom, self.kpage_ocr_title_card),
         }
 
     @staticmethod

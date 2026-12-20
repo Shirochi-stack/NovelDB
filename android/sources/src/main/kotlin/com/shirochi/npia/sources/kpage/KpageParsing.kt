@@ -52,7 +52,8 @@ internal data class KpageImageFile(
 internal sealed class KpageViewerOutcome {
     data class Locked(val reason: String) : KpageViewerOutcome()
     data class Unavailable(val reason: String) : KpageViewerOutcome()
-    data class Images(val files: List<KpageImageFile>) : KpageViewerOutcome()
+    /** `readType` "Scroll" is a webtoon; "Both" (page turning) may be a novel typeset into pictures. */
+    data class Images(val files: List<KpageImageFile>, val readType: String = "") : KpageViewerOutcome()
     /** [keys] holds each file's AES key (base64url), "" where a file is plain JSON. */
     data class Text(
         val baseUrl: String,
@@ -362,7 +363,7 @@ internal object KpageParsing {
                     key = KpageJson.string(KpageJson.either(map, "decryptKey", "decrypt_key")),
                 )
             }
-            return KpageViewerOutcome.Images(files)
+            return KpageViewerOutcome.Images(files, KpageJson.string(KpageJson.either(imageData, "readType", "read_type")))
         }
 
         val urls = mutableListOf<String>()
@@ -778,7 +779,7 @@ internal object KpageParsing {
 
     // Duplicate boilerplate images
 
-    private fun removeImagePage(html: String, filename: String): String {
+    fun removeImagePage(html: String, filename: String): String {
         val escaped = Regex.escape(WebHtml.escape(filename))
         val wrapper = "\\s*<div class=\"kpage-image-page\"[^>]*>\\s*<img\\b[^>]*\\bsrc=[\"']$escaped[\"'][^>]*/?>\\s*</div>"
         var result = WebRegex.replace(wrapper, html, "", RegexOption.IGNORE_CASE)

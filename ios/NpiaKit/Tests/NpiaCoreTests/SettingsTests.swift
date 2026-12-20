@@ -11,6 +11,31 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.upload.hosts, UploadSettings().hosts)
     }
 
+    func testKpageOcrOptionsDefaultAndRoundTripThroughDesktopConfig() throws {
+        // Settings saved before the OCR options existed decode with their defaults.
+        let old = try JSONDecoder().decode(KpageSettings.self, from: Data(#"{"dedupeImages": true}"#.utf8))
+        XCTAssertTrue(old.dedupeImages)
+        XCTAssertFalse(old.ocrPages)
+        XCTAssertEqual(old.ocrModel, "qota")
+        XCTAssertEqual(old.ocrCustomModel, "")
+        XCTAssertTrue(old.ocrTitleCard)
+
+        let config: [String: Any] = [
+            "ext_kpage_ocr_pages": true, "ext_kpage_ocr_model": "ppocrv5",
+            "ext_kpage_ocr_custom_model": " owner/name ", "ext_kpage_ocr_title_card": false,
+        ]
+        let (imported, _) = DesktopConfig.importConfig(config)
+        XCTAssertTrue(imported.sources.kpage.ocrPages)
+        XCTAssertEqual(imported.sources.kpage.ocrModel, "ppocrv5")
+        XCTAssertEqual(imported.sources.kpage.ocrCustomModel, "owner/name")
+        XCTAssertFalse(imported.sources.kpage.ocrTitleCard)
+        let exported = DesktopConfig.exportConfig(imported, onto: [:])
+        XCTAssertEqual(exported["ext_kpage_ocr_pages"] as? Bool, true)
+        XCTAssertEqual(exported["ext_kpage_ocr_model"] as? String, "ppocrv5")
+        XCTAssertEqual(exported["ext_kpage_ocr_custom_model"] as? String, "owner/name")
+        XCTAssertEqual(exported["ext_kpage_ocr_title_card"] as? Bool, false)
+    }
+
     func testTimeoutsRoundTripThroughDesktopConfig() throws {
         let fresh = DesktopConfig.exportConfig(AppSettings())
         XCTAssertEqual(fresh["request_timeout"] as? Int, 60)

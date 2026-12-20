@@ -167,6 +167,7 @@ def external_values(
         "_var_kpage_ocr_pages": sources.kpage.ocr_pages,
         "_var_kpage_ocr_model": sources.kpage.ocr_model,
         "_var_kpage_ocr_custom_model": sources.kpage.ocr_custom_model,
+        "_var_kpage_ocr_title_card": sources.kpage.ocr_title_card,
     }
     out = {name: Value(value) for name, value in values.items()}
     out["_retry_variable"] = Value(run.max_retries)

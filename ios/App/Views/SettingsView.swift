@@ -231,6 +231,21 @@ struct SourceOptionsForm: View {
                 Toggle("Dedupe images", isOn: $model.settings.sources.kpage.dedupeImages)
                 Stepper("Leading images to compare: \(model.settings.sources.kpage.dedupeLeadingImages)", value: $model.settings.sources.kpage.dedupeLeadingImages, in: 1...10)
                     .disabled(!model.settings.sources.kpage.dedupeImages)
+                Toggle("OCR novel pages", isOn: $model.settings.sources.kpage.ocrPages)
+                if model.settings.sources.kpage.ocrPages {
+                    Toggle("Remove title card", isOn: $model.settings.sources.kpage.ocrTitleCard)
+                    let custom = !model.settings.sources.kpage.ocrCustomModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    Picker("OCR model", selection: Binding(
+                        get: { OcrModels.keys.contains(model.settings.sources.kpage.ocrModel) ? model.settings.sources.kpage.ocrModel : OcrModels.defaultKey },
+                        set: { model.settings.sources.kpage.ocrModel = $0 })) {
+                        ForEach(OcrModels.keys, id: \.self) { Text(OcrModels.label($0)).tag($0) }
+                    }
+                    .disabled(custom)
+                    TextField("Custom model id (Hugging Face owner/name)", text: $model.settings.sources.kpage.ocrCustomModel)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
             }
             Section("ntk") {
                 Toggle("Prefer source cover", isOn: $model.settings.sources.ntkNpiaCover)

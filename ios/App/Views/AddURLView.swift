@@ -252,6 +252,11 @@ struct AddURLView: View {
                             ChipToggle(title: "Skip last page", isOn: settingsBinding(\.sources.kpage.skipLastPage))
                             ChipToggle(title: "Keep filler", isOn: settingsBinding(\.sources.kpage.keepFiller))
                             ChipToggle(title: "Dedupe images", isOn: settingsBinding(\.sources.kpage.dedupeImages))
+                            // Novels served as page images: their text pages are read into text.
+                            ChipToggle(title: "OCR novel pages", isOn: settingsBinding(\.sources.kpage.ocrPages))
+                            if model.settings.sources.kpage.ocrPages {
+                                ChipToggle(title: "Remove title card", isOn: settingsBinding(\.sources.kpage.ocrTitleCard))
+                            }
                         case .ntkCover:
                             ChipToggle(title: "Prefer source cover", isOn: settingsBinding(\.sources.ntkNpiaCover))
                         case .koboLayout:
@@ -261,6 +266,9 @@ struct AddURLView: View {
                 }
                 if groups.contains(.kpage), model.settings.sources.kpage.dedupeImages {
                     CompactStepper(title: "Leading images to compare", value: settingsBinding(\.sources.kpage.dedupeLeadingImages), range: 1...10)
+                }
+                if groups.contains(.kpage), model.settings.sources.kpage.ocrPages {
+                    OcrModelOptions()
                 }
             }
         }

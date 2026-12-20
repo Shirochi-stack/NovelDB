@@ -33,6 +33,8 @@ class SourceContext(
      */
     val onImage: (chapter: ChapterRef, position: Int, total: Int, filename: String, bytes: Int, seconds: Double) -> Unit =
         { _, _, _, _, _, _ -> },
+    /** OCR for kpage novels served as page images; null where the platform has none. */
+    val ocr: PageOcrProviding? = null,
     /**
      * Called once per chapter as soon as its result is known, from any thread. Adapters that
      * override `parseChapters` must call it too, or progress jumps from 0 to done at the end.

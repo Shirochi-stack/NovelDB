@@ -30,6 +30,69 @@ private struct KpageBrowserFetch: Decodable {
     var text: String
 }
 
+/// One stretch of an OCR chapter: a picture kept as an image, or consecutive text pages.
+private enum OcrBlock {
+    case picture(ImageRef)
+    case text([KpageOcr.PageText])
+}
+
+/// What reading one page gave: nothing decoded (a picture), a text page, or a failure (kept as a picture).
+private struct OcrPageRead: Sendable {
+    var print: String?
+    var text: KpageOcr.PageText?
+    var failure: String?
+
+    init(print: String? = nil, text: KpageOcr.PageText? = nil, failure: String? = nil) {
+        self.print = print
+        self.text = text
+        self.failure = failure
+    }
+}
+
+/// OCR state shared by the chapters of one download: why OCR cannot run (said once) and each OCR
+/// chapter's cover page (its first page, when that is a picture): fingerprint and file name.
+private final class KpageOcrState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reason: String?
+    private var covers: [String: (print: String, filename: String)] = [:]
+
+    func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        reason = nil
+    }
+
+    func unavailableReason() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return reason
+    }
+
+    func markUnavailable(_ text: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        reason = text
+    }
+
+    func setCover(_ cover: (print: String, filename: String), for id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        covers[id] = cover
+    }
+
+    func removeCover(for id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        covers[id] = nil
+    }
+
+    func cover(for id: String) -> (print: String, filename: String)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return covers[id]
+    }
+}
+
 /// kpage: metadata from the rendered content page (web engine), episode list and viewer data
 /// from the site's JSON gateway (plain HTTP, browser fallback), text chunks as JSON paragraph
 /// lists, and image-only episodes as image pages. Paid episodes the account cannot open are
@@ -39,6 +102,9 @@ public struct KpageAdapter: SourceAdapter {
     public static let id: SourceID = .kpage
     public static let tier: SourceTier = .lightBrowser
     public static let sites: Set<String> = [KpageHosts.siteHost]
+
+    /// What OCR keeps across the chapters of one download (a class: the adapter is a struct).
+    private let ocrState = KpageOcrState()
 
     public init() {}
 
@@ -55,6 +121,7 @@ public struct KpageAdapter: SourceAdapter {
             throw SourceError.unsupportedURL(url)
         }
         context.logger.log(.info, "[kpage] Navigating to: \(url.absoluteString)")
+        ocrState.reset()
 
         let aboutURL: URL? = {
             var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -140,7 +207,7 @@ public struct KpageAdapter: SourceAdapter {
     // MARK: Chapters
 
     public func parseChapter(_ ref: ChapterRef, book: BookInfo, context: SourceContext) async throws -> ChapterResult {
-        try await readChapter(ref, context: context, leadingImageBytes: 0)
+        try await readChapter(ref, book: book, context: context, leadingImageBytes: 0)
     }
 
     /// Concurrent like the default, plus the optional cross-chapter duplicate image removal.
@@ -155,17 +222,19 @@ public struct KpageAdapter: SourceAdapter {
         try await withThrowingTaskGroup(of: (Int, ChapterResult).self) { group in
             for _ in 0..<limit {
                 guard let item = pending.popLast() else { break }
-                group.addTask { try await self.chapterTask(item.offset, item.element, context: context, leading: leading, delay: nil) }
+                group.addTask { try await self.chapterTask(item.offset, item.element, book: book, context: context, leading: leading, delay: nil) }
             }
             while let (position, result) = try await group.next() {
                 results[position] = result
                 context.onChapter(result)
                 if let item = pending.popLast() {
-                    group.addTask { try await self.chapterTask(item.offset, item.element, context: context, leading: leading, delay: shared) }
+                    group.addTask { try await self.chapterTask(item.offset, item.element, book: book, context: context, leading: leading, delay: shared) }
                 }
             }
         }
         var ordered: [ChapterResult] = results.compactMap { $0 }
+        // Every OCR episode starts with the book's cover: it stays in the first chapter only.
+        if options.ocrPages { ordered = dropRepeatedCovers(ordered) }
         if leading > 0 {
             var contents: [ChapterContent] = []
             for result in ordered {
@@ -187,12 +256,12 @@ public struct KpageAdapter: SourceAdapter {
         return ordered
     }
 
-    private func chapterTask(_ position: Int, _ ref: ChapterRef, context: SourceContext, leading: Int, delay: SharedSettings?) async throws -> (Int, ChapterResult) {
+    private func chapterTask(_ position: Int, _ ref: ChapterRef, book: BookInfo, context: SourceContext, leading: Int, delay: SharedSettings?) async throws -> (Int, ChapterResult) {
         if let delay { try await delay.sleepChapterDelay() }
         let started = ProcessInfo.processInfo.systemUptime
         defer { context.recordChapterTiming(ref, since: started) }
         do {
-            return (position, try await readChapter(ref, context: context, leadingImageBytes: leading))
+            return (position, try await readChapter(ref, book: book, context: context, leadingImageBytes: leading))
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -200,7 +269,7 @@ public struct KpageAdapter: SourceAdapter {
         }
     }
 
-    private func readChapter(_ ref: ChapterRef, context: SourceContext, leadingImageBytes: Int) async throws -> ChapterResult {
+    private func readChapter(_ ref: ChapterRef, book: BookInfo, context: SourceContext, leadingImageBytes: Int) async throws -> ChapterResult {
         if context.shared(for: Self.id).skipPaid && ref.isPaid {
             return .refused(ref, reason: "Paid episode skipped (skip paid is on).")
         }
@@ -225,7 +294,7 @@ public struct KpageAdapter: SourceAdapter {
             }
             return .failed(ref, message: "Viewer data unavailable: \(reason) (HTTP \(response.status)).")
 
-        case .images(let files):
+        case .images(let files, let readType):
             guard var built = KpageParsing.buildImageChapter(
                 files, chapterName: ref.title, chapterIndex: ref.index, baseURL: contentPage) else {
                 return .failed(ref, message: "No images in this episode.")
@@ -261,6 +330,12 @@ public struct KpageAdapter: SourceAdapter {
                 }
                 if missing > 0 {
                     return .failed(ref, message: "\(missing) of \(built.images.count) encrypted images could not be downloaded or decrypted.")
+                }
+            }
+            // A webtoon (scroll reading) is never read as text.
+            if context.settings.sources.kpage.ocrPages, let ocr = context.ocr, readType.lowercased() != "scroll" {
+                if let chapter = try await ocrChapter(ref, book: book, pages: &built.images, context: context, ocr: ocr) {
+                    return chapter
                 }
             }
             if leadingImageBytes > 0 {
@@ -303,6 +378,130 @@ public struct KpageAdapter: SourceAdapter {
             var titled = ref
             titled.title = KpageParsing.headingTitle(paragraphs, fallback: ref.title)
             return .content(ChapterContent(ref: titled, html: output.html))
+        }
+    }
+
+    // MARK: OCR
+
+    /// A novel chapter served as page images, its text pages read by OCR (see `KpageOcr`). Text pages
+    /// become paragraphs; pictures stay images in their place, with their bytes. Nil when OCR cannot
+    /// run or no page held text: the chapter is then kept as images.
+    private func ocrChapter(_ ref: ChapterRef, book: BookInfo, pages: inout [ImageRef], context: SourceContext,
+                            ocr: any PageOcrProviding) async throws -> ChapterResult? {
+        if ocrState.unavailableReason() != nil { return nil }
+        let options = context.settings.sources.kpage
+        let logger = context.logger
+        let log: @Sendable (String) -> Void = { logger.log(.info, $0) }
+        let recognizer: any LineRecognizer
+        do {
+            recognizer = try await ocr.recognizer(model: options.ocrModel, customID: options.ocrCustomModel, log: log)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            let reason = error.localizedDescription
+            ocrState.markUnavailable(reason)
+            logger.log(.warning, "[kpage] OCR is unavailable, so page images are kept: \(reason)")
+            return nil
+        }
+        for position in pages.indices where pages[position].data == nil {
+            try Task.checkCancellation()
+            var fetched = await fetchImageBytes(pages[position].url, context: context)
+            if fetched == nil { fetched = await fetchImageBytes(pages[position].url, context: context) }
+            guard let bytes = fetched else {
+                log("[kpage] OCR: page \(position + 1) of \(ref.title) could not be downloaded; the chapter is kept as images.")
+                return nil
+            }
+            pages[position].data = bytes
+        }
+        let started = ProcessInfo.processInfo.systemUptime
+        var reported = started
+        log("[kpage] OCR: reading \(pages.count) page(s) of \(ref.title)...")
+        var blocks: [OcrBlock] = []  // runs of text pages and pictures, in page order
+        var pictures: [ImageRef] = []
+        var texts = 0
+        var cover: (print: String, filename: String)?
+        for (index, page) in pages.enumerated() {
+            try Task.checkCancellation()
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - reported >= 5 {
+                // Slow pages (a big model, a slow phone): show it is still going.
+                reported = now
+                log("[kpage] OCR: \(ref.title): page \(index + 1)/\(pages.count) (\(Int(now - started))s)")
+            }
+            let data = page.data ?? Data()
+            let wantsPrint = index == 0
+            // Decoding and reading block for seconds: off the cooperative threads other chapters run on.
+            let read = try await Self.offload { () -> OcrPageRead in
+                guard let picture = ocr.decode(data) else { return OcrPageRead() }
+                let print = wantsPrint ? KpageOcr.pagePrint(picture) : nil
+                do {
+                    return OcrPageRead(print: print, text: try KpageOcr.readPage(recognizer, picture))
+                } catch {
+                    return OcrPageRead(print: print, failure: error.localizedDescription)
+                }
+            }
+            if let text = read.text {
+                texts += 1
+                // Consecutive text pages are one run: a paragraph can go on over the page turn.
+                if let last = blocks.last, case .text(let run) = last {
+                    blocks[blocks.count - 1] = .text(run + [text])
+                } else {
+                    blocks.append(.text([text]))
+                }
+            } else {
+                if let failure = read.failure {
+                    log("[kpage] OCR failed on page \(index + 1) of \(ref.title) (\(failure)); it is kept as a picture.")
+                }
+                if index == 0, let print = read.print { cover = (print, page.filename) }
+                pictures.append(page)
+                blocks.append(.picture(page))
+            }
+        }
+        if texts == 0 { return nil }
+        var html = ""
+        var first = true
+        for block in blocks {
+            switch block {
+            case .picture(let page):
+                html += "<div class=\"kpage-image-page\" style=\"margin:0 auto 0.5rem\"><img src=\""
+                    + WebHTML.escape(page.filename) + "\" alt=\"" + WebHTML.escape(ref.title)
+                    + "\" style=\"display:block;max-width:100%;height:auto;margin:0 auto\"/></div>\n"
+            case .text(let run):
+                var paragraphs = KpageOcr.joinPages(run)
+                if first && options.ocrTitleCard {
+                    // The title card the episode opens with ("<novel> 002화"): the chapter has its title already.
+                    let card = KpageOcr.titleCard(paragraphs, novelTitle: book.title, chapterTitles: [ref.title])
+                    paragraphs = Array(paragraphs.dropFirst(card))
+                }
+                first = false
+                for paragraph in paragraphs { html += "<p>" + WebHTML.escape(paragraph) + "</p>\n" }
+            }
+        }
+        if let cover { ocrState.setCover(cover, for: ref.id) } else { ocrState.removeCover(for: ref.id) }
+        log("[kpage] OCR: \(ref.title): \(texts) text page(s), \(pictures.count) picture(s) (\(Int(ProcessInfo.processInfo.systemUptime - started))s)")
+        return .content(ChapterContent(ref: ref, html: html, images: pictures))
+    }
+
+    /// The cover page repeated at the start of later OCR chapters is removed from them (reading order).
+    private func dropRepeatedCovers(_ results: [ChapterResult]) -> [ChapterResult] {
+        var seen: [String] = []
+        return results.map { (result: ChapterResult) -> ChapterResult in
+            guard case .content(var content) = result, let cover = ocrState.cover(for: content.ref.id) else { return result }
+            if !seen.contains(where: { KpageOcr.samePrint($0, cover.print) }) {
+                seen.append(cover.print)
+                return result
+            }
+            content.html = KpageParsing.removeImagePage(content.html, filename: cover.filename)
+            content.images = content.images.filter { $0.filename != cover.filename }
+            return .content(content)
+        }
+    }
+
+    private static func offload<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try work() })
+            }
         }
     }
 

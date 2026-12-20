@@ -265,7 +265,7 @@ final class KpageAdapterTests: XCTestCase {
         XCTAssertEqual(
             KpageParsing.parseViewer(Data(#"{"result_code":7}"#.utf8), status: 200),
             .unavailable(reason: "api returned no viewer resources (code 7)"))
-        if case .images(let files) = KpageParsing.parseViewer(Data(kpageViewerImages.utf8), status: 200) {
+        if case .images(let files, _) = KpageParsing.parseViewer(Data(kpageViewerImages.utf8), status: 200) {
             XCTAssertEqual(files.count, 2)
             XCTAssertEqual(files[0].filename, "b%20x.png")
         } else {
@@ -355,7 +355,7 @@ final class KpageAdapterTests: XCTestCase {
         let viewer = #"{"result":{"viewerData":{"imageDownloadData":{"isEncrypted":true,"files":["#
             + #"{"no":2,"secureUrl":"https://img.example.test/b?filename=b.png","decryptKey":"K2"},"#
             + #"{"no":1,"secureUrl":"https://img.example.test/a?filename=a.jpg"}]}}}}"#
-        guard case .images(let files) = KpageParsing.parseViewer(Data(viewer.utf8), status: 200) else {
+        guard case .images(let files, _) = KpageParsing.parseViewer(Data(viewer.utf8), status: 200) else {
             return XCTFail("expected images")
         }
         let built = try XCTUnwrap(KpageParsing.buildImageChapter(files, chapterName: "Ep 5", chapterIndex: 5))
@@ -363,7 +363,7 @@ final class KpageAdapterTests: XCTestCase {
     }
 
     func testBuildImageChapter() throws {
-        guard case .images(let files) = KpageParsing.parseViewer(Data(kpageViewerImages.utf8), status: 200) else {
+        guard case .images(let files, _) = KpageParsing.parseViewer(Data(kpageViewerImages.utf8), status: 200) else {
             return XCTFail("expected images")
         }
         let built = try XCTUnwrap(KpageParsing.buildImageChapter(files, chapterName: "Ep 5", chapterIndex: 5))

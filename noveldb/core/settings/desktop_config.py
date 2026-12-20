@@ -333,6 +333,7 @@ def import_config(c: dict, base: Optional[AppSettings] = None) -> AppSettings:
             ocr_pages=_bool(kpage("ocr_pages")) if _bool(kpage("ocr_pages")) is not None else k.ocr_pages,
             ocr_model=str(kpage("ocr_model") or k.ocr_model),
             ocr_custom_model=str(kpage("ocr_custom_model") or k.ocr_custom_model or "").strip(),
+            ocr_title_card=_bool(kpage("ocr_title_card")) if _bool(kpage("ocr_title_card")) is not None else k.ocr_title_card,
         ),
         ntk_npia_cover=_bool(_first(c, "ext_ntk_npia_cover", f"ext_ntk_{LEGACY_NPIA}_cover"))
         if _bool(_first(c, "ext_ntk_npia_cover", f"ext_ntk_{LEGACY_NPIA}_cover")) is not None else s.ntk_npia_cover,
@@ -613,6 +614,7 @@ def export_config(s: AppSettings, existing: Optional[dict] = None, include_secre
     c["ext_kpage_ocr_pages"] = src.kpage.ocr_pages
     c["ext_kpage_ocr_model"] = src.kpage.ocr_model
     c["ext_kpage_ocr_custom_model"] = src.kpage.ocr_custom_model
+    c["ext_kpage_ocr_title_card"] = src.kpage.ocr_title_card
     c["ext_ntk_npia_cover"] = src.ntk_npia_cover
     c["ext_syosetu_amazon_cover"] = src.nweb_store_cover
     c["ext_kobo_horizontal_layout"] = src.kobo_horizontal_layout
