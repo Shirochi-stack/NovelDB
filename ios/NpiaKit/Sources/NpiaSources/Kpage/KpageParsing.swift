@@ -30,6 +30,8 @@ struct KpageImageFile: Equatable {
     var width: Int
     var height: Int
     var filename: String
+    /// The file's AES key (base64url) since image files are encrypted (December 2026), else "".
+    var key: String = ""
 }
 
 enum KpageViewerOutcome: Equatable {
@@ -347,7 +349,8 @@ enum KpageParsing {
                     url: url,
                     width: KpageJSON.int(map["width"]),
                     height: KpageJSON.int(map["height"]),
-                    filename: WebRegex.capture("filename=([^&]+)", in: url) ?? ""))
+                    filename: WebRegex.capture("filename=([^&]+)", in: url) ?? "",
+                    key: KpageJSON.string(map["decryptKey"] ?? map["decrypt_key"])))
             }
             return .images(files)
         }
@@ -369,6 +372,23 @@ enum KpageParsing {
     /// encrypted (served as octet-stream): `key` is the AES key in base64url, the file starts
     /// with the 12-byte IV, and the rest is the ciphertext with its 16-byte tag. A plain JSON
     /// file is returned as it is. Nil when the file can be neither.
+    /// An image file as picture bytes. Since December 2026 image files are encrypted the same way
+    /// as the text files (`imageDownloadData.isEncrypted`, a `decryptKey` per file). A file that is
+    /// already a picture, or has no key, is returned as it is; nil when the key does not open it.
+    public static func decodeImage(_ body: Data, key: String) -> Data? {
+        if key.isEmpty || looksLikeImage(body) { return body }
+        return decodeChunk(body, contentType: "", key: key)
+    }
+
+    static func looksLikeImage(_ body: Data) -> Bool {
+        let bytes = [UInt8](body.prefix(12))
+        func at(_ offset: Int, _ expected: [UInt8]) -> Bool {
+            bytes.count >= offset + expected.count && Array(bytes[offset..<offset + expected.count]) == expected
+        }
+        return at(0, [0xFF, 0xD8, 0xFF]) || at(0, [0x89, 0x50, 0x4E, 0x47]) || at(0, [0x47, 0x49, 0x46, 0x38])
+            || (at(0, [0x52, 0x49, 0x46, 0x46]) && at(8, [0x57, 0x45, 0x42, 0x50]))
+    }
+
     public static func decodeChunk(_ body: Data, contentType: String, key: String) -> Data? {
         if contentType.lowercased().contains("json") { return body }
         if key.isEmpty || body.count <= 28 { return nil }
@@ -728,11 +748,13 @@ enum KpageParsing {
     }
 
     /// `_kpage_build_image_chapter`: html and images with local file names.
-    static func buildImageChapter(_ files: [KpageImageFile], chapterName: String, chapterIndex: Int, baseURL: URL? = nil) -> (html: String, images: [ImageRef])? {
+    /// `keys` holds each image's AES key (base64url), "" where an image is not encrypted.
+    static func buildImageChapter(_ files: [KpageImageFile], chapterName: String, chapterIndex: Int, baseURL: URL? = nil) -> (html: String, images: [ImageRef], keys: [String])? {
         let ordered = files.sorted { lhs, rhs in
             lhs.no != rhs.no ? lhs.no < rhs.no : lhs.url < rhs.url
         }
         var images: [ImageRef] = []
+        var keys: [String] = []
         var htmlParts: [String] = ["<div class=\"kpage-image-chapter\" style=\"text-align:center\">"]
         for (offset, file) in ordered.enumerated() {
             let position = offset + 1
@@ -748,6 +770,7 @@ enum KpageParsing {
             guard let imageURL = resolved else { continue }
             let local = "images/\(pad(chapterIndex, 4))_\(pad(position, 2)).\(imageExtension(file))"
             images.append(ImageRef(url: imageURL, filename: local))
+            keys.append(file.key)
             let alt = "\(chapterName) image \(position)"
             var sizeAttrs = ""
             if file.width > 0 { sizeAttrs += " width=\"\(file.width)\"" }
@@ -759,7 +782,7 @@ enum KpageParsing {
         }
         htmlParts.append("</div>")
         if images.isEmpty { return nil }
-        return (htmlParts.joined(separator: "\n"), images)
+        return (htmlParts.joined(separator: "\n"), images, keys)
     }
 
     // MARK: Duplicate boilerplate images

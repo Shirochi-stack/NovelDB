@@ -230,8 +230,41 @@ public struct KpageAdapter: SourceAdapter {
                 files, chapterName: ref.title, chapterIndex: ref.index, baseURL: contentPage) else {
                 return .failed(ref, message: "No images in this episode.")
             }
+            // Encrypted pages (December 2026) are fetched and decrypted here: the image stage
+            // would save their encrypted bytes as they are.
+            let encrypted = built.keys.indices.filter { !built.keys[$0].isEmpty }
+            if !encrypted.isEmpty {
+                var missing = 0
+                var start = 0
+                while start < encrypted.count {
+                    let batch = Array(encrypted[start..<min(start + 4, encrypted.count)])
+                    start += batch.count
+                    let images = built.images
+                    let keys = built.keys
+                    let decoded = await withTaskGroup(of: (Int, Data?).self) { group -> [(Int, Data?)] in
+                        for position in batch {
+                            group.addTask {
+                                var bytes = await self.fetchImageBytes(images[position].url, context: context)
+                                if bytes == nil {
+                                    bytes = await self.fetchImageBytes(images[position].url, context: context)
+                                }
+                                return (position, bytes.flatMap { KpageParsing.decodeImage($0, key: keys[position]) })
+                            }
+                        }
+                        var results: [(Int, Data?)] = []
+                        for await result in group { results.append(result) }
+                        return results
+                    }
+                    for (position, bytes) in decoded {
+                        if let bytes { built.images[position].data = bytes } else { missing += 1 }
+                    }
+                }
+                if missing > 0 {
+                    return .failed(ref, message: "\(missing) of \(built.images.count) encrypted images could not be downloaded or decrypted.")
+                }
+            }
             if leadingImageBytes > 0 {
-                for position in 0..<min(leadingImageBytes, built.images.count) {
+                for position in 0..<min(leadingImageBytes, built.images.count) where built.images[position].data == nil {
                     if let bytes = await fetchImageBytes(built.images[position].url, context: context) {
                         built.images[position].data = bytes
                     }

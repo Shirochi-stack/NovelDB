@@ -248,6 +248,19 @@ class KpageAdapterTests {
     }
 
     @Test
+    fun encryptedImagesDecrypt() {
+        // Image files use the same AES-GCM layout as the text files.
+        val body = java.util.Base64.getDecoder().decode(
+            "ZGVmZ2hpamtsbW5vYUAtyrV23ZTvdzl26egRlxL4GY3zzq87hAf9/s+G1cnhoS9ZlxGbvl52dj/FI/RwZKPLRA==")
+        val opened = KpageParsing.decodeImage(body, "AAECAwQFBgcICQoLDA0ODw")
+        assertEquals("""{"contentInfo":{"paragraphList":[]}}""", opened?.toString(Charsets.UTF_8))
+        assertNull(KpageParsing.decodeImage(body, "AAAAAAAAAAAAAAAAAAAAAA"))
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3)
+        assertTrue(jpeg.contentEquals(KpageParsing.decodeImage(jpeg, "AAECAwQFBgcICQoLDA0ODw")))
+        assertTrue(body.contentEquals(KpageParsing.decodeImage(body, "")))
+    }
+
+    @Test
     fun viewerOutcomes() {
         assertEquals(
             KpageViewerOutcome.Text("https://ats.example.test", listOf("/chunk1", "/chunk2"), listOf("", "")),
@@ -366,7 +379,29 @@ class KpageAdapterTests {
         assertEquals("https://img.example.test/a?filename=a.jpg", built.images[0].url)
         assertTrue(built.html.contains("src=\"images/0005_01.jpg\""))
         assertTrue(built.html.contains("width=\"100\" height=\"200\""))
+        assertEquals(listOf("", ""), built.keys)
         assertNull(KpageParsing.buildImageChapter(emptyList(), "x", 1))
+    }
+
+    @Test
+    fun encryptedImageKeysFollowTheirPages() {
+        val viewer = KPAGE_VIEWER_IMAGES.replace("\"width\":100", "\"decryptKey\":\"K2\",\"width\":100")
+        val outcome = KpageParsing.parseViewer(utf8(viewer), 200)
+        if (outcome !is KpageViewerOutcome.Images) return fail("expected images")
+        assertEquals(listOf("", "K2"), KpageParsing.buildImageChapter(outcome.files, "Ep 5", 5)!!.keys)
+    }
+
+    @Test
+    fun encryptedImagesThatDoNotOpenFailTheChapter() = runTest {
+        val viewer = KPAGE_VIEWER_IMAGES.replace("\"width\":100", "\"decryptKey\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"width\":100")
+        val http = KpageStubHttp(
+            listOf(
+                KpageRoute("/viewer/data", 200, "application/json", viewer),
+                KpageRoute("img.example.test", 200, "application/octet-stream", "not a picture, and longer than an IV and tag"),
+            ),
+        )
+        val result = adapter.parseChapter(kpRef("108", 8), kpBook(), kpContext(http))
+        if (result !is ChapterResult.Failed) return@runTest fail("expected failed, got $result")
     }
 
     @Test

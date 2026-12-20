@@ -339,6 +339,29 @@ final class KpageAdapterTests: XCTestCase {
 
     // Image chapters
 
+    func testEncryptedImagesDecrypt() {
+        // Image files use the same AES-GCM layout as the text files.
+        let body = Data(base64Encoded:
+            "ZGVmZ2hpamtsbW5vYUAtyrV23ZTvdzl26egRlxL4GY3zzq87hAf9/s+G1cnhoS9ZlxGbvl52dj/FI/RwZKPLRA==")!
+        let opened = KpageParsing.decodeImage(body, key: "AAECAwQFBgcICQoLDA0ODw")
+        XCTAssertEqual(opened.map { String(decoding: $0, as: UTF8.self) }, #"{"contentInfo":{"paragraphList":[]}}"#)
+        XCTAssertNil(KpageParsing.decodeImage(body, key: "AAAAAAAAAAAAAAAAAAAAAA"))
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3])
+        XCTAssertEqual(KpageParsing.decodeImage(jpeg, key: "AAECAwQFBgcICQoLDA0ODw"), jpeg)
+        XCTAssertEqual(KpageParsing.decodeImage(body, key: ""), body)
+    }
+
+    func testEncryptedImageKeysFollowTheirPages() throws {
+        let viewer = #"{"result":{"viewerData":{"imageDownloadData":{"isEncrypted":true,"files":["#
+            + #"{"no":2,"secureUrl":"https://img.example.test/b?filename=b.png","decryptKey":"K2"},"#
+            + #"{"no":1,"secureUrl":"https://img.example.test/a?filename=a.jpg"}]}}}}"#
+        guard case .images(let files) = KpageParsing.parseViewer(Data(viewer.utf8), status: 200) else {
+            return XCTFail("expected images")
+        }
+        let built = try XCTUnwrap(KpageParsing.buildImageChapter(files, chapterName: "Ep 5", chapterIndex: 5))
+        XCTAssertEqual(built.keys, ["", "K2"])
+    }
+
     func testBuildImageChapter() throws {
         guard case .images(let files) = KpageParsing.parseViewer(Data(kpageViewerImages.utf8), status: 200) else {
             return XCTFail("expected images")

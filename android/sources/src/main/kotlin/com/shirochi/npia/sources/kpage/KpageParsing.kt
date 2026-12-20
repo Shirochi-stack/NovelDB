@@ -45,6 +45,8 @@ internal data class KpageImageFile(
     val width: Int,
     val height: Int,
     val filename: String,
+    /** The file's AES key (base64url) since image files are encrypted (December 2026), else "". */
+    val key: String = "",
 )
 
 internal sealed class KpageViewerOutcome {
@@ -72,7 +74,8 @@ internal data class KpageParagraph(
 
 internal data class KpageOutput(val text: String, val html: String)
 
-internal data class KpageImageChapter(val html: String, val images: List<ImageRef>)
+/** [keys] holds each image's AES key (base64url), "" where an image is not encrypted. */
+internal data class KpageImageChapter(val html: String, val images: List<ImageRef>, val keys: List<String> = emptyList())
 
 // Loose JSON helpers (Python truthiness semantics)
 
@@ -356,6 +359,7 @@ internal object KpageParsing {
                     width = KpageJson.int(map["width"]),
                     height = KpageJson.int(map["height"]),
                     filename = WebRegex.capture("filename=([^&]+)", url) ?: "",
+                    key = KpageJson.string(KpageJson.either(map, "decryptKey", "decrypt_key")),
                 )
             }
             return KpageViewerOutcome.Images(files)
@@ -380,6 +384,23 @@ internal object KpageParsing {
      * with the 12-byte IV, and the rest is the ciphertext with its 16-byte tag. A plain JSON
      * file is returned as it is. Null when the file can be neither.
      */
+    /**
+     * An image file as picture bytes. Since December 2026 image files are encrypted the same way
+     * as the text files (`imageDownloadData.isEncrypted`, a `decryptKey` per file). A file that is
+     * already a picture, or has no key, is returned as it is; null when the key does not open it.
+     */
+    fun decodeImage(body: ByteArray, key: String): ByteArray? {
+        if (key.isEmpty() || looksLikeImage(body)) return body
+        return decodeChunk(body, "", key)
+    }
+
+    private fun looksLikeImage(body: ByteArray): Boolean {
+        fun at(offset: Int, vararg bytes: Int) =
+            body.size >= offset + bytes.size && bytes.indices.all { body[offset + it] == bytes[it].toByte() }
+        return at(0, 0xFF, 0xD8, 0xFF) || at(0, 0x89, 0x50, 0x4E, 0x47) || at(0, 0x47, 0x49, 0x46, 0x38) ||
+            (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50))
+    }
+
     fun decodeChunk(body: ByteArray, contentType: String, key: String): ByteArray? {
         if (contentType.lowercase().contains("json")) return body
         if (key.isEmpty() || body.size <= 28) return null
@@ -726,6 +747,7 @@ internal object KpageParsing {
     fun buildImageChapter(files: List<KpageImageFile>, chapterName: String, chapterIndex: Int, baseUrl: String? = null): KpageImageChapter? {
         val ordered = files.sortedWith(compareBy<KpageImageFile>({ it.no }, { it.url }))
         val images = mutableListOf<ImageRef>()
+        val keys = mutableListOf<String>()
         val htmlParts = mutableListOf("<div class=\"kpage-image-chapter\" style=\"text-align:center\">")
         ordered.forEachIndexed { offset, file ->
             val position = offset + 1
@@ -740,6 +762,7 @@ internal object KpageParsing {
             val imageUrl = resolvedText ?: return@forEachIndexed
             val local = "images/${pad(chapterIndex, 4)}_${pad(position, 2)}.${imageExtension(file)}"
             images += ImageRef(url = imageUrl, filename = local)
+            keys += file.key
             val alt = "$chapterName image $position"
             var sizeAttrs = ""
             if (file.width > 0) sizeAttrs += " width=\"${file.width}\""
@@ -750,7 +773,7 @@ internal object KpageParsing {
         }
         htmlParts += "</div>"
         if (images.isEmpty()) return null
-        return KpageImageChapter(htmlParts.joinToString("\n"), images)
+        return KpageImageChapter(htmlParts.joinToString("\n"), images, keys)
     }
 
     // Duplicate boilerplate images

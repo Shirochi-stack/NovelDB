@@ -29,6 +29,7 @@ from external_scraper import ExternalScraper, write_text_output
 from noveldb.core import chinese_script
 from noveldb.core.chapter_cache import ChapterCache
 from noveldb.core.chapter_timing import timing_suffix
+from noveldb.core.external.image_crypto import decrypt_image, split_image_key
 from noveldb.core.net_timeouts import page_timeout_ms, request_timeout
 
 
@@ -3445,6 +3446,10 @@ img { display: block; max-width: 100%; max-height: 100%;
         if owner is not None:
             sess = owner.session()  # a chapter another browser profile's account unlocked
 
+        # An encrypted image's key is on its address (a fragment, not sent): the bytes are
+        # decrypted here, so every path that saves them gets the picture.
+        url, image_key = split_image_key(url)
+
         # Upgrade http to https (many sites serve images on http but
         # support https — and some block http entirely)
         if url.startswith('http://'):
@@ -3484,11 +3489,15 @@ img { display: block; max-width: 100%; max-height: 100%;
                 last_length = len(r.content)
                 last_type = r.headers.get('content-type', '')
                 if r.status_code == 200 and len(r.content) > 100:
+                    content = decrypt_image(r.content, image_key)
+                    if content is None:
+                        last_type = 'encrypted image the key did not open'
+                        continue
                     if log_success:
                         self._log(
-                            f"  📷 {label}: OK ({len(r.content)} bytes)"
+                            f"  📷 {label}: OK ({len(content)} bytes)"
                         )
-                    return r.content
+                    return content
                 # Try original http:// URL as fallback on last attempt
                 if attempt == max_retries - 2 and url.startswith('https://'):
                     url = url.replace('https://', 'http://', 1)

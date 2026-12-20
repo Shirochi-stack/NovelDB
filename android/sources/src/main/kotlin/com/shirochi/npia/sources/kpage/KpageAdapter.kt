@@ -203,8 +203,31 @@ class KpageAdapter : SourceAdapter {
                 val built = KpageParsing.buildImageChapter(outcome.files, ref.title, ref.index, contentPage)
                     ?: return ChapterResult.Failed(ref, "No images in this episode.")
                 val images = built.images.toMutableList()
+                // Encrypted pages (December 2026) are fetched and decrypted here: the image stage
+                // would save their encrypted bytes as they are.
+                val encrypted = built.keys.indices.filter { built.keys[it].isNotEmpty() }
+                if (encrypted.isNotEmpty()) {
+                    val permits = Semaphore(4)
+                    val decoded = coroutineScope {
+                        encrypted.map { position ->
+                            async {
+                                permits.withPermit {
+                                    val bytes = fetchImageBytes(images[position].url, context)
+                                        ?: fetchImageBytes(images[position].url, context)
+                                    position to bytes?.let { KpageParsing.decodeImage(it, built.keys[position]) }
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    val missing = decoded.count { it.second == null }
+                    if (missing > 0) {
+                        return ChapterResult.Failed(ref, "$missing of ${images.size} encrypted images could not be downloaded or decrypted.")
+                    }
+                    for ((position, bytes) in decoded) images[position] = images[position].copy(data = bytes)
+                }
                 if (leadingImageBytes > 0) {
                     for (position in 0 until minOf(leadingImageBytes, images.size)) {
+                        if (images[position].data != null) continue
                         val bytes = fetchImageBytes(images[position].url, context)
                         if (bytes != null) images[position] = images[position].copy(data = bytes)
                     }

@@ -61,6 +61,7 @@ def _hidden_windows_subprocess_kwargs():
 # Frozen builds bundle no Chromium: the hidden browser is installed Chrome or Edge, or
 # Playwright's Chromium downloaded once into the app's data folder (browser_install.py).
 from noveldb.core import browser_install
+from noveldb.core.external.image_crypto import with_image_key
 
 if getattr(sys, 'frozen', False):
     _bundled_browsers = os.path.join(sys._MEIPASS, 'ms-playwright')
@@ -17182,6 +17183,9 @@ async (ids) => {
             img_url = html.unescape((info.get('url') or '').strip())
             if not img_url:
                 continue
+            # An encrypted file's key travels with its address (as a fragment, which is never
+            # sent), so every download path decrypts it: see image_crypto.
+            img_url = with_image_key(img_url, info.get('key') or '')
 
             filename = urllib.parse.unquote(info.get('filename') or '')
             filename = filename.split('?', 1)[0].split('&', 1)[0]
@@ -17466,6 +17470,10 @@ async (ids) => {
                             url: f.secureUrl || f.secure_url || '',
                             width: f.width || 0,
                             height: f.height || 0,
+                            // Since December 2026 the image files are AES-GCM
+                            // encrypted too (imageDownloadData.isEncrypted), each
+                            // with its own key, the same way as the text files.
+                            key: f.decryptKey || f.decrypt_key || '',
                             filename: ((f.secureUrl || f.secure_url || '').match(/filename=([^&]+)/) || [])[1] || ''
                         })).filter(f => f.url),
                         httpStatus, msg, msgKey, resultCode, pageUrl: location.href
