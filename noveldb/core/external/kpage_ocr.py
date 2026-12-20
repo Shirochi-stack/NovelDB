@@ -239,6 +239,44 @@ def join_pages(pages: list[PageText]) -> list[str]:
     return out
 
 
+LAYOUT = 2  # raised when OCR chapters are laid out differently: cached ones are read again
+
+
+def read_stamp(model: str, custom_id: str = "") -> str:
+    """What a cached OCR chapter records: the model that read it and the layout it was made with."""
+    return f"{resolve(model, custom_id).key}#layout{LAYOUT}"
+
+
+def page_print(image_bytes: bytes) -> str:
+    """A fingerprint of what a page shows: the same picture saved again (another file, another
+    compression) gets the same one. Used to spot the cover page every episode starts with."""
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(image_bytes)).convert("L").resize((16, 16))
+    pixels = list(image.getdata())
+    mean = sum(pixels) / len(pixels)
+    return "".join("1" if value > mean else "0" for value in pixels)
+
+
+def same_print(a: str, b: str, slack: int = 12) -> bool:
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= slack
+
+
+def _title_key(text: str) -> str:
+    return re.sub(r"[\s\W_]+", "", text or "").lower()
+
+
+def is_title(paragraph: str, title: str) -> bool:
+    """True when a chapter's first OCR line is its title (as the table of contents names it),
+    allowing for a misread character or two."""
+    a, b = _title_key(paragraph), _title_key(title)
+    if not a or not b or len(a) > len(b) * 1.5 + 2:
+        return False
+    import difflib
+
+    return a == b or difflib.SequenceMatcher(None, a, b).ratio() >= 0.85
+
+
 def paragraphs(lines: list[Line]) -> list[str]:
     """Lines joined into paragraphs (see `page_text`)."""
     return page_text(lines).paragraphs

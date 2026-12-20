@@ -468,7 +468,7 @@ class ExternalPipelineMixin:
             from noveldb.core.external import kpage_ocr
 
             try:
-                return kpage_ocr.resolve(*choice).key != read_by
+                return kpage_ocr.read_stamp(*choice) != read_by
             except kpage_ocr.OcrUnavailable:
                 return False
         if choice is None or 'kpage-image-chapter' not in str(cached.get('contentHtml') or ''):

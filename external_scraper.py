@@ -4920,6 +4920,9 @@ class ExternalScraper(SiteEnginesMixin):
         low = max(low, floor)
         high = max(high, low)
         delay = low if low == high else random.uniform(low, high)
+        if delay >= 10 and not getattr(self, '_stop_requested', False):
+            # A long wait says so, or the download looks stuck.
+            self.log(f"  Waiting {delay:.0f}s before the next request (rate limit).")
         left = delay
         while left > 0 and not getattr(self, '_stop_requested', False):
             step = min(0.25, left)
@@ -16959,6 +16962,7 @@ async (ids) => {
         if not self._page:
             self.start()
         self._stop_requested = False
+        self._kpage_cover_prints = []  # this book's cover page, seen in its first OCR chapter
         # The site's login cookie lasts one browser session, so Chrome drops it
         # when Enter Browser closes. Put back the copy saved at that moment.
         restored = self._restore_session_cookies(self._KPAGE_COOKIE_DOMAIN)
@@ -17292,7 +17296,17 @@ async (ids) => {
         name = built.get('chapterName') or ''
         started = time.time()
         blocks, pictures, texts = [], [], 0
-        for index, image in enumerate(built.get('images') or [], 1):
+        pages = built.get('images') or []
+        self.log(f"  [Kpage] OCR: reading {len(pages)} page(s) of {name}...")
+        reported = started
+        for index, image in enumerate(pages, 1):
+            if self._stop_requested:
+                return None
+            if time.time() - reported >= 5:
+                # Slow pages (a big model, a slow computer): show it is still going.
+                reported = time.time()
+                self.log(f"  [Kpage] OCR: {name}: page {index}/{len(pages)} "
+                         f"({reported - started:.0f}s)")
             address, key = split_image_key(image['url'])
             raw = None
             for _attempt in range(2):
@@ -17308,11 +17322,24 @@ async (ids) => {
                 self.log(f"  [Kpage] OCR: page {index} of {name} could not be downloaded; "
                          "the chapter is kept as images.")
                 return None
+            cover = None
+            if index == 1:
+                # Every episode starts with the book's cover: it is kept in the first chapter
+                # only, and not read again.
+                try:
+                    cover = kpage_ocr.page_print(raw)
+                except Exception:
+                    cover = None
+                seen = self.__dict__.setdefault('_kpage_cover_prints', [])
+                if cover and any(kpage_ocr.same_print(cover, other) for other in seen):
+                    continue
             try:
                 found = kpage_ocr.read_page(ocr, raw)
             except Exception as exc:
                 self.log(f"  [Kpage] OCR failed on page {index} of {name} ({exc}); it is kept as a picture.")
                 found = None
+            if found is None and cover:
+                self._kpage_cover_prints.append(cover)
             if found is None:
                 mime = 'image/png' if raw[:4] == b'\x89PNG' else 'image/jpeg'
                 pictures.append(dict(image, data=f'data:{mime};base64,' + base64.b64encode(raw).decode('ascii')))
@@ -17327,9 +17354,18 @@ async (ids) => {
         if not texts:
             return None
         html_parts, text_parts = [], []
+        titles = [title for title in (name, built.get('sourceChapterName')) if title]
+        first = True
         for kind, value in blocks:
             if kind == 'text':
                 for paragraph in kpage_ocr.join_pages(value):
+                    # The chapter's first line is its title: a heading in the EPUB; the text
+                    # file prints the title above the chapter already, so it is left out there.
+                    if first and any(kpage_ocr.is_title(paragraph, title) for title in titles):
+                        first = False
+                        html_parts.append(f'<h1>{html.escape(paragraph)}</h1>')
+                        continue
+                    first = False
                     html_parts.append(f'<p>{html.escape(paragraph)}</p>')
                     text_parts.append(paragraph)
             else:
@@ -17351,7 +17387,7 @@ async (ids) => {
             '_kpageImageKeys': True,
             '_kpageReadType': built.get('_kpageReadType') or '',
             # The model that read it: a cached chapter read another way is read again.
-            '_kpageOcr': kpage_ocr.resolve(model, custom).key,
+            '_kpageOcr': kpage_ocr.read_stamp(model, custom),
         }
 
     @staticmethod

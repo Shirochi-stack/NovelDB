@@ -154,12 +154,43 @@ def test_cached_chapters_follow_the_ocr_setting():
     off = _job(_var_kpage_ocr_pages=False)
     pictures = {"contentHtml": '<div class="kpage-image-chapter"></div>', "_kpageReadType": "Both"}
     webtoon = dict(pictures, _kpageReadType="Scroll")
-    read = {"contentHtml": "<p>글</p>", "_kpageOcr": "qota"}
+    read = {"contentHtml": "<p>글</p>", "_kpageOcr": k.read_stamp("qota")}
     assert differs(on, pictures) and not differs(off, pictures)
     assert not differs(on, webtoon)
     assert differs(off, read) and not differs(on, read)
     other_model = _job(_var_kpage_ocr_pages=True, _var_kpage_ocr_model="ppocrv5", _var_kpage_ocr_custom_model="")
     assert differs(other_model, read)
+    # Read before the cover and title handling: read again.
+    assert differs(on, dict(read, _kpageOcr="qota"))
+
+
+def test_the_cover_page_is_recognised_however_it_is_saved():
+    from PIL import Image, ImageDraw
+
+    def picture(quality, shade=0):
+        image = Image.new("RGB", (360, 508), (30, 120, 60))
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((60, 80, 300, 320), fill=(220, 200 - shade, 40))
+        draw.rectangle((40, 380, 320, 470), fill=(150, 20, 120))
+        out = io.BytesIO()
+        image.save(out, "JPEG", quality=quality)
+        return out.getvalue()
+
+    cover = k.page_print(picture(90))
+    assert k.same_print(cover, k.page_print(picture(60)))
+    other = Image.new("RGB", (360, 508), (30, 120, 60))
+    ImageDraw.Draw(other).rectangle((0, 0, 180, 508), fill=(240, 240, 240))
+    out = io.BytesIO()
+    other.save(out, "JPEG")
+    assert not k.same_print(cover, k.page_print(out.getvalue()))
+
+
+def test_the_first_line_matching_the_title_is_spotted():
+    assert k.is_title("사상 최강의 드루이드 (1)", "사상 최강의 드루이드 (1)")
+    assert k.is_title("사상 최강의 드루이드(1)", "사상 최강의 드루이드 (1)")  # spacing read differently
+    assert k.is_title("사상 최강의 드르이드 (1)", "사상 최강의 드루이드 (1)")  # one character misread
+    assert not k.is_title("프롤로그", "사상 최강의 드루이드 (1)")
+    assert not k.is_title("사상 최강의 드루이드가 숲으로 들어가자 모두가 고개를 숙였다.", "사상 최강의 드루이드 (1)")
 
 
 def test_settings_page_offers_the_three_models(tmp_path, monkeypatch, qtbot):
