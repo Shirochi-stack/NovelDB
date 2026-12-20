@@ -17435,6 +17435,10 @@ async (ids) => {
                            'text-align: center; }\n'
                            '.kpage-image-page img { max-width: 100%; height: auto; }'),
             'images': pictures,
+            # The Folder, ZIP and CBZ outputs are the page images, as without OCR: the pages as
+            # they came and the chapter's name from the list.
+            '_kpagePages': pages,
+            '_kpageListName': name,
             '_kpageImageKeys': True,
             '_kpageReadType': built.get('_kpageReadType') or '',
             # The model that read it: a cached chapter read another way is read again.

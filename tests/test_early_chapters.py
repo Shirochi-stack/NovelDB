@@ -335,3 +335,23 @@ def test_progress_is_said_at_every_quarter_and_a_slow_page_gets_a_second_request
     finally:
         release.set()
         engine.close()
+
+def test_a_kpage_chapter_read_by_ocr_keeps_its_page_images_in_the_folder(tmp_path):
+    job = make_job(tmp_path, compress=False)
+    originals = [{"url": f"https://example.test/{number}"} for number in range(1, 4)]
+    chapter = {"chapterName": "게임이 과연 돈이 될까 (1)", "contentText": "본문",
+               "contentHtml": "<h1>게임이 과연 돈이 될까 (1)</h1><p>본문</p>",
+               "images": [], "_kpagePages": originals, "_kpageListName": "사상 최강의 드루이드 (2)"}
+    # The image outputs write the pages as they came, under the list's name; the OCR text is not theirs.
+    assert job._export_images(chapter) == originals
+    assert job._export_name(chapter, 2) == "사상 최강의 드루이드 (2)"
+    pages = [(number, ("png", page("blue", size=(100, 400)))) for number in range(1, 4)]
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    job._write_export_chapter(stage, 1, chapter, pages, (), None, False, None)
+    written = sorted(path.relative_to(stage).as_posix() for path in stage.rglob("*") if path.is_file())
+    assert written and all(name.endswith(".png") for name in written), written
+    assert all("사상 최강의 드루이드 (2)" in name for name in written), written
+    # A chapter without OCR is unchanged.
+    plain = {"chapterName": "Episode", "images": originals}
+    assert job._export_images(plain) == originals and job._export_name(plain, 1) == "Episode"

@@ -143,6 +143,7 @@ class ExternalPipelineMixin:
         if not chapter or chapter.get('_locked'):
             return chapter
         clean = dict(chapter, images=[])
+        clean.pop('_kpagePages', None)
         for key in ('contentHtml', 'contentText'):
             if clean.get(key):
                 clean[key] = re.sub(r'(?is)<(?:img|image|source)\b[^>]*>|</?picture\b[^>]*>', '', clean[key])
@@ -156,9 +157,12 @@ class ExternalPipelineMixin:
         if ExternalPipelineMixin._simplified_chinese(self):
             data = ExternalPipelineMixin._simplified_chapter(data)
         lookahead = getattr(self, "_kpage_images", None)
+        early = getattr(self, "_early_chapters", None)
         if lookahead:
             lookahead.offer(data)
-        early = getattr(self, "_early_chapters", None)
+            if early and data.get("_kpagePages"):
+                # A chapter read by OCR: the Folder or ZIP output wants its page images too.
+                lookahead.offer(dict(data, images=data["_kpagePages"]))
         if early:
             early.offer(index, data)
 
@@ -2183,6 +2187,16 @@ class ExternalPipelineMixin:
                 pages.append({"url": source})
         return pages
 
+    @staticmethod
+    def _export_images(chapter):
+        """The images the Folder, ZIP and CBZ outputs write: a kpage chapter read by OCR keeps its
+        page images there (OCR is for the EPUB, TXT and PDF)."""
+        return chapter.get("_kpagePages") or ExternalPipelineMixin._chapter_images(chapter)
+
+    @staticmethod
+    def _export_name(chapter, number):
+        return chapter.get("_kpageListName") or chapter.get("chapterName") or f"Chapter {number}"
+
     def _folder_options(self):
         links = getattr(self, "_var_save_image_urls_only", None)
         links_only = bool(links and links.get())
@@ -2245,9 +2259,12 @@ class ExternalPipelineMixin:
                 raise ExportStopped()
             return
         number = ExternalPipelineMixin._result_chapter_number(self, index, chapter)
-        name = chapter.get("chapterName") or f"Chapter {number}"
-        text = chapter_text(chapter.get("contentHtml") or "")
-        if not text and not ExternalPipelineMixin._chapter_images(chapter):
+        name = ExternalPipelineMixin._export_name(chapter, number)
+        if chapter.get("_kpagePages"):
+            text = ""  # its pages are written as they are; the OCR text is the EPUB's, TXT's and PDF's
+        else:
+            text = chapter_text(chapter.get("contentHtml") or "")
+        if not text and not ExternalPipelineMixin._export_images(chapter):
             text = (chapter.get("contentText") or "").strip()
         if height is not None and ExternalPipelineMixin._unstitched_chapter(self, chapter, text):
             height, chapter_folders, compression = None, False, None
@@ -2355,8 +2372,8 @@ class ExternalPipelineMixin:
                     if not chapter or chapter.get("_locked") or index in writer.submitted:
                         continue
                     number = ExternalPipelineMixin._result_chapter_number(self, index, chapter)
-                    name = chapter.get("chapterName") or f"Chapter {number}"
-                    images = ExternalPipelineMixin._chapter_images(chapter)
+                    name = ExternalPipelineMixin._export_name(chapter, number)
+                    images = ExternalPipelineMixin._export_images(chapter)
                     links = [html.unescape(img["url"]) for img in images if img.get("url")] if links_only else []
                     image_items = list(enumerate(images, 1))
                     missing = sum(1 for position, info in image_items
@@ -2628,11 +2645,9 @@ class ExternalPipelineMixin:
                     chapter_number = ExternalPipelineMixin._result_chapter_number(
                         self, i, ch_data
                     )
-                    ch_name = ch_data.get(
-                        'chapterName', f'Chapter {chapter_number}'
-                    )
+                    ch_name = ExternalPipelineMixin._export_name(ch_data, chapter_number)
                     safe_ch = _sanitize_filename(ch_name)
-                    images = ExternalPipelineMixin._chapter_images(ch_data)
+                    images = ExternalPipelineMixin._export_images(ch_data)
                     if not images:
                         self._log(
                             f"  Skipping CBZ chapter {chapter_number}: "

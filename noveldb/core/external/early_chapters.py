@@ -58,7 +58,7 @@ class EarlyChapters:
         try:
             lookahead = getattr(job, "_kpage_images", None)
             pages = []
-            for position, info in enumerate(job._chapter_images(chapter), 1):
+            for position, info in enumerate(job._export_images(chapter), 1):
                 if job._download_cancelled:
                     raise _Left()
                 raw = job._decode_image_data_url(info.get("data"))
