@@ -36,6 +36,16 @@ class KpageOcrTests {
     }
 
     @Test
+    fun theLineUnderTheCardNamesTheChapter() {
+        for (line in listOf("게임이 과연 돈이 될까 (1)", "게임이 과연 돈이 될까(4)", "프롤로그", "1. 마나소드 오프라인!")) {
+            assertEquals(line, KpageOcr.chapterSubtitle(line))
+        }
+        for (line in listOf("\"어 낯선 천장이다.\"", "“공자님, 정신이 드십니까?”", "나는 돈을 많이 벌어야 한다.", "여기는 어디야?", "가".repeat(41), "")) {
+            assertEquals("", KpageOcr.chapterSubtitle(line))
+        }
+    }
+
+    @Test
     fun episodeMarkers() {
         for (line in listOf("002", "002화", "(3)", "제3화", "#3", "EP.3", "- 1권 5화", "1권 5화", "3회")) {
             assertTrue(line, KpageOcr.isNumberLine(line))

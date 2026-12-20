@@ -442,6 +442,7 @@ class KpageAdapter : SourceAdapter {
         }
         if (texts == 0) return null
         val html = StringBuilder()
+        var heading = ref.title
         var first = true
         for (block in blocks) {
             if (block is ImageRef) {
@@ -453,15 +454,25 @@ class KpageAdapter : SourceAdapter {
             @Suppress("UNCHECKED_CAST")
             var paragraphs = KpageOcr.joinPages(block as List<KpageOcr.PageText>)
             if (first && options.ocrTitleCard) {
-                // The title card the episode opens with ("<novel> 002화"): the chapter has its title already.
-                paragraphs = paragraphs.drop(KpageOcr.titleCard(paragraphs, book.title, listOf(ref.title)))
+                // The title card the episode opens with ("<novel> 002화") goes. The chapter's own name
+                // under it ("게임이 과연 돈이 될까 (1)", "프롤로그") becomes the chapter's title: its heading
+                // and its name in the contents, in place of the list's name (often the card's words again).
+                val card = KpageOcr.titleCard(paragraphs, book.title, listOf(ref.title))
+                if (card > 0) {
+                    paragraphs = paragraphs.drop(card)
+                    val subtitle = paragraphs.firstOrNull()?.let { KpageOcr.chapterSubtitle(it) }.orEmpty()
+                    if (subtitle.isNotEmpty()) {
+                        heading = subtitle
+                        paragraphs = paragraphs.drop(1)
+                    }
+                }
             }
             first = false
             for (paragraph in paragraphs) html.append("<p>").append(WebHtml.escape(paragraph)).append("</p>\n")
         }
         cover?.let { coverPages[ref.id] = it } ?: coverPages.remove(ref.id)
         log("[kpage] OCR: ${ref.title}: $texts text page(s), ${pictures.size} picture(s) (${(System.nanoTime() - started) / 1_000_000_000}s)")
-        return ChapterResult.Content(ChapterContent(ref, html.toString(), pictures))
+        return ChapterResult.Content(ChapterContent(ref.copy(title = heading), html.toString(), pictures))
     }
 
     /** The cover page repeated at the start of later OCR chapters is removed from them (reading order). */

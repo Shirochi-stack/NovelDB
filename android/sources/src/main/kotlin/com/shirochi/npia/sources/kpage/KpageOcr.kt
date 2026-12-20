@@ -304,6 +304,18 @@ internal object KpageOcr {
     }
 
     /**
+     * The chapter's own name when the line under the title card is one ("게임이 과연 돈이 될까 (1)",
+     * "프롤로그", "1. 마나소드 오프라인!"), else "": a short line that isn't speech or a sentence.
+     */
+    fun chapterSubtitle(text: String): String {
+        val line = text.trim()
+        if (line.isEmpty() || line.length > 40) return ""
+        if (line[0] in "\"“‘'[「『(<《" && !isNumberLine(line)) return ""
+        if (listOf(".", "?", "…", "\"", "”", "’", "'", "。", ",").any { line.endsWith(it) }) return ""
+        return line
+    }
+
+    /**
      * How many of a chapter's first lines are the title card each episode starts with (0 to 4):
      * the novel's title, numbered on the same line ("나 빼고 다 뉴비 002화") or on a line of its
      * own ("SSS급 뽑기 플레이어" / "- 1권 5화"), or a bare number ("002"). A long title may be set

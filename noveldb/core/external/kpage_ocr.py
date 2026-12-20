@@ -239,7 +239,7 @@ def join_pages(pages: list[PageText]) -> list[str]:
     return out
 
 
-LAYOUT = 4  # raised when OCR chapters are laid out differently: cached ones are read again
+LAYOUT = 5  # raised when OCR chapters are laid out differently: cached ones are read again
 
 
 def read_stamp(model: str, custom_id: str = "", title_card: bool = True) -> str:
@@ -330,6 +330,17 @@ def title_card(paragraphs: list[str], novel_title: str, chapter_titles=()) -> in
                 last = index
         return last + 1
     return 0
+
+
+def chapter_subtitle(text: str) -> str:
+    """The chapter's own name when the line under the title card is one ("게임이 과연 돈이 될까 (1)",
+    "프롤로그", "1. 마나소드 오프라인!"), else "": a short line that isn't speech or a sentence."""
+    text = (text or "").strip()
+    if not text or len(text) > 40 or text[0] in _OPENERS and not is_number_line(text):
+        return ""
+    if text.endswith(('.', '?', '…', '"', '”', '’', "'", '。', ',')):
+        return ""
+    return text
 
 
 def paragraphs(lines: list[Line]) -> list[str]:

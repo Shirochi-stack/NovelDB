@@ -549,6 +549,7 @@ public struct KpageAdapter: SourceAdapter {
         }
         if texts == 0 { return nil }
         var html = ""
+        var heading = ref.title
         var first = true
         for block in blocks {
             switch block {
@@ -559,9 +560,18 @@ public struct KpageAdapter: SourceAdapter {
             case .text(let run):
                 var paragraphs = KpageOcr.joinPages(run)
                 if first && options.ocrTitleCard {
-                    // The title card the episode opens with ("<novel> 002화"): the chapter has its title already.
+                    // The title card the episode opens with ("<novel> 002화") goes. The chapter's own name
+                    // under it ("게임이 과연 돈이 될까 (1)", "프롤로그") becomes the chapter's title: its heading
+                    // and its name in the contents, in place of the list's name (often the card's words again).
                     let card = KpageOcr.titleCard(paragraphs, novelTitle: book.title, chapterTitles: [ref.title])
-                    paragraphs = Array(paragraphs.dropFirst(card))
+                    if card > 0 {
+                        paragraphs = Array(paragraphs.dropFirst(card))
+                        let subtitle = paragraphs.first.map { KpageOcr.chapterSubtitle($0) } ?? ""
+                        if !subtitle.isEmpty {
+                            heading = subtitle
+                            paragraphs = Array(paragraphs.dropFirst())
+                        }
+                    }
                 }
                 first = false
                 for paragraph in paragraphs { html += "<p>" + WebHTML.escape(paragraph) + "</p>\n" }
@@ -569,7 +579,9 @@ public struct KpageAdapter: SourceAdapter {
         }
         if let cover { ocrState.setCover(cover, for: ref.id) } else { ocrState.removeCover(for: ref.id) }
         log("[kpage] OCR: \(ref.title): \(texts) text page(s), \(pictures.count) picture(s) (\(Int(ProcessInfo.processInfo.systemUptime - started))s)")
-        return .content(ChapterContent(ref: ref, html: html, images: pictures))
+        var named = ref
+        named.title = heading
+        return .content(ChapterContent(ref: named, html: html, images: pictures))
     }
 
     /// The cover page repeated at the start of later OCR chapters is removed from them (reading order).

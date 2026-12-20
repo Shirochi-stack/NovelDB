@@ -257,6 +257,15 @@ def test_title_cards_from_real_episodes_are_found():
     assert k.title_card(["빙의한 망나니가", "어디야?", "본문"], rogue, []) == 0
 
 
+def test_the_line_under_the_card_names_the_chapter():
+    for line in ("게임이 과연 돈이 될까 (1)", "게임이 과연 돈이 될까(4)", "프롤로그", "1. 마나소드 오프라인!"):
+        assert k.chapter_subtitle(line) == line
+    # Speech, sentences and long lines are the story, not a name.
+    for line in ('"어 낯선 천장이다."', "“공자님, 정신이 드십니까?”", "나는 돈을 많이 벌어야 한다.",
+                 "여기는 어디야?", "가" * 41, ""):
+        assert k.chapter_subtitle(line) == ""
+
+
 def test_episode_markers():
     for line in ("002", "002화", "(3)", "제3화", "#3", "EP.3", "- 1권 5화", "1권 5화", "3회"):
         assert k.is_number_line(line), line

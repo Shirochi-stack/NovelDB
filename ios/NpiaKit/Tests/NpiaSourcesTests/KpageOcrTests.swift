@@ -36,6 +36,15 @@ final class KpageOcrTests: XCTestCase {
         XCTAssertEqual(0, KpageOcr.titleCard(["빙의한 망나니가", "어디야?", "본문"], novelTitle: rogue, chapterTitles: []))
     }
 
+    func testTheLineUnderTheCardNamesTheChapter() {
+        for line in ["게임이 과연 돈이 될까 (1)", "게임이 과연 돈이 될까(4)", "프롤로그", "1. 마나소드 오프라인!"] {
+            XCTAssertEqual(line, KpageOcr.chapterSubtitle(line))
+        }
+        for line in ["\"어 낯선 천장이다.\"", "“공자님, 정신이 드십니까?”", "나는 돈을 많이 벌어야 한다.", "여기는 어디야?", String(repeating: "가", count: 41), ""] {
+            XCTAssertEqual("", KpageOcr.chapterSubtitle(line))
+        }
+    }
+
     func testEpisodeMarkers() {
         for line in ["002", "002화", "(3)", "제3화", "#3", "EP.3", "- 1권 5화", "1권 5화", "3회"] {
             XCTAssertTrue(KpageOcr.isNumberLine(line), line)

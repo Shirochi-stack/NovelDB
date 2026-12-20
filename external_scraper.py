@@ -17397,18 +17397,24 @@ async (ids) => {
         html_parts, text_parts = [], []
         titles = [title for title in (name, built.get('sourceChapterName')) if title]
         first = True
+        heading = name
         for kind, value in blocks:
             if kind == 'text':
                 paragraphs = kpage_ocr.join_pages(value)
                 if first and getattr(self, 'kpage_ocr_title_card', True):
                     # The title card the episode opens with ("<novel> 002화", "<novel>" /
-                    # "- 1권 5화"): the chapter's own title takes its place in the EPUB (kpage
-                    # chapters have no heading of their own there); the text file prints the
-                    # title above each chapter already.
+                    # "- 1권 5화") goes. The chapter's own name under it ("게임이 과연 돈이 될까
+                    # (1)", "프롤로그") becomes the chapter's heading and its name in the table of
+                    # contents and the text file, in place of the list's name (often the card's
+                    # words again). Kpage chapters have no other heading in the EPUB.
                     card = kpage_ocr.title_card(paragraphs, getattr(self, '_kpage_book_title', '') or '', titles)
                     if card:
                         paragraphs = paragraphs[card:]
-                        html_parts.append(f'<h1>{html.escape(name)}</h1>')
+                        subtitle = kpage_ocr.chapter_subtitle(paragraphs[0]) if paragraphs else ''
+                        if subtitle:
+                            heading = subtitle
+                            paragraphs = paragraphs[1:]
+                        html_parts.append(f'<h1>{html.escape(heading)}</h1>')
                 first = False
                 for paragraph in paragraphs:
                     html_parts.append(f'<p>{html.escape(paragraph)}</p>')
@@ -17421,7 +17427,7 @@ async (ids) => {
         self.log(f"  [Kpage] OCR: {name}: {texts} text page(s), {len(pictures)} picture(s) "
                  f"({time.time() - started:.0f}s)")
         return {
-            'chapterName': name,
+            'chapterName': heading,
             'sourceChapterName': built.get('sourceChapterName') or name,
             'contentText': '\n'.join(text_parts),
             'contentHtml': '\n'.join(html_parts),
