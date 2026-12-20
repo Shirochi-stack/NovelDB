@@ -43,6 +43,7 @@ _build_info.py
 /data/upload-history.json
 /data/webengine/
 /data/engines/
+/data/ocr-models/
 /data/*.tmp
 node_modules/
 

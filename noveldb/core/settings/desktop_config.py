@@ -330,6 +330,9 @@ def import_config(c: dict, base: Optional[AppSettings] = None) -> AppSettings:
             keep_filler=_bool(kpage("keep_filler")) if _bool(kpage("keep_filler")) is not None else k.keep_filler,
             dedupe_images=_bool(kpage("dedupe_images")) if _bool(kpage("dedupe_images")) is not None else k.dedupe_images,
             dedupe_leading_images=int(_clamp(leading, 1, 10, k.dedupe_leading_images)),
+            ocr_pages=_bool(kpage("ocr_pages")) if _bool(kpage("ocr_pages")) is not None else k.ocr_pages,
+            ocr_model=str(kpage("ocr_model") or k.ocr_model),
+            ocr_custom_model=str(kpage("ocr_custom_model") or k.ocr_custom_model or "").strip(),
         ),
         ntk_npia_cover=_bool(_first(c, "ext_ntk_npia_cover", f"ext_ntk_{LEGACY_NPIA}_cover"))
         if _bool(_first(c, "ext_ntk_npia_cover", f"ext_ntk_{LEGACY_NPIA}_cover")) is not None else s.ntk_npia_cover,
@@ -607,6 +610,9 @@ def export_config(s: AppSettings, existing: Optional[dict] = None, include_secre
     c["ext_kpage_keep_filler"] = src.kpage.keep_filler
     c["ext_kpage_dedupe_images"] = src.kpage.dedupe_images
     c["ext_kpage_dedupe_leading_images"] = max(1, min(10, src.kpage.dedupe_leading_images))
+    c["ext_kpage_ocr_pages"] = src.kpage.ocr_pages
+    c["ext_kpage_ocr_model"] = src.kpage.ocr_model
+    c["ext_kpage_ocr_custom_model"] = src.kpage.ocr_custom_model
     c["ext_ntk_npia_cover"] = src.ntk_npia_cover
     c["ext_syosetu_amazon_cover"] = src.nweb_store_cover
     c["ext_kobo_horizontal_layout"] = src.kobo_horizontal_layout

@@ -359,6 +359,8 @@ class ExternalScraper(SiteEnginesMixin):
         self._kpage_css_cache = {}
         self.kpage_keep_filler = False
         self.kpage_skip_last_page = False
+        # (model, custom id): novels served as page images are read with OCR (kpage_ocr.py).
+        self.kpage_ocr = None
         self._sfc_app_cookie = None
         self._sfc_app_cookie_checked = False
         self._sfc_app_prefer_logged = False
@@ -17231,6 +17233,90 @@ async (ids) => {
             'images': images,
         }
 
+    def _kpage_ocr_chapter(self, built, target):
+        """A novel chapter served as page images, with its text pages read by OCR.
+
+        Text pages (prose on white) become paragraphs; pictures (illustrations, anything with
+        colour or shading) stay images in their place, with their bytes attached. None when OCR
+        cannot run or no page held text: the chapter is then kept as images.
+        """
+        from noveldb.core.external import kpage_ocr
+        from noveldb.core.external.image_crypto import decrypt_image, split_image_key
+
+        model, custom = self.kpage_ocr
+        if getattr(self, '_kpage_ocr_broken', None) == (model, custom):
+            return None
+        try:
+            ocr = kpage_ocr.engine(model, custom, log=self.log)
+        except Exception as exc:
+            self._kpage_ocr_broken = (model, custom)
+            self.log(f"  [Kpage] OCR is unavailable, so page images are kept: {exc}")
+            return None
+        name = built.get('chapterName') or ''
+        started = time.time()
+        blocks, pictures, texts = [], [], 0
+        for index, image in enumerate(built.get('images') or [], 1):
+            address, key = split_image_key(image['url'])
+            raw = None
+            for _attempt in range(2):
+                try:
+                    response = target.request.get(address, headers={
+                        'Referer': 'https://page.\u006b\u0061\u006b\u0061\u006f.com/'}, timeout=30000)
+                    if response.ok:
+                        raw = decrypt_image(response.body(), key)
+                        break
+                except Exception:
+                    pass
+            if not raw:
+                self.log(f"  [Kpage] OCR: page {index} of {name} could not be downloaded; "
+                         "the chapter is kept as images.")
+                return None
+            try:
+                found = kpage_ocr.read_page(ocr, raw)
+            except Exception as exc:
+                self.log(f"  [Kpage] OCR failed on page {index} of {name} ({exc}); it is kept as a picture.")
+                found = None
+            if found is None:
+                mime = 'image/png' if raw[:4] == b'\x89PNG' else 'image/jpeg'
+                pictures.append(dict(image, data=f'data:{mime};base64,' + base64.b64encode(raw).decode('ascii')))
+                blocks.append(('image', pictures[-1]))
+            else:
+                texts += 1
+                # Consecutive text pages are one run: a paragraph can go on over the page turn.
+                if blocks and blocks[-1][0] == 'text':
+                    blocks[-1][1].append(found)
+                else:
+                    blocks.append(('text', [found]))
+        if not texts:
+            return None
+        html_parts, text_parts = [], []
+        for kind, value in blocks:
+            if kind == 'text':
+                for paragraph in kpage_ocr.join_pages(value):
+                    html_parts.append(f'<p>{html.escape(paragraph)}</p>')
+                    text_parts.append(paragraph)
+            else:
+                html_parts.append(
+                    '<div class="kpage-image-page">'
+                    f'<img src="{html.escape(value["url"], quote=True)}" alt="{html.escape(name, quote=True)}"/>'
+                    '</div>')
+        self.log(f"  [Kpage] OCR: {name}: {texts} text page(s), {len(pictures)} picture(s) "
+                 f"({time.time() - started:.0f}s)")
+        return {
+            'chapterName': name,
+            'sourceChapterName': built.get('sourceChapterName') or name,
+            'contentText': '\n'.join(text_parts),
+            'contentHtml': '\n'.join(html_parts),
+            'contentCss': ('.kpage-image-page { margin: 0 auto 0.5rem; page-break-inside: avoid; '
+                           'text-align: center; }\n'
+                           '.kpage-image-page img { max-width: 100%; height: auto; }'),
+            'images': pictures,
+            '_kpageImageKeys': True,
+            '_kpageReadType': built.get('_kpageReadType') or '',
+            # The model that read it: a cached chapter read another way is read again.
+            '_kpageOcr': kpage_ocr.resolve(model, custom).key,
+        }
+
     @staticmethod
     def _kpage_images_from_html(content_html):
         """Pull the inline-illustration images out of built chapter HTML.
@@ -17478,6 +17564,9 @@ async (ids) => {
                             key: f.decryptKey || f.decrypt_key || '',
                             filename: ((f.secureUrl || f.secure_url || '').match(/filename=([^&]+)/) || [])[1] || ''
                         })).filter(f => f.url),
+                        // "Scroll": a webtoon strip; "Both"/"Page": pages turned like a book
+                        // (a novel served as page images).
+                        readType: imageData.readType || imageData.read_type || '',
                         httpStatus, msg, msgKey, resultCode, pageUrl: location.href
                     };
                 }
@@ -17543,8 +17632,14 @@ async (ids) => {
             else:
                 image_files = api_result.get('imageFiles') or []
                 if image_files:
-                    return self._kpage_build_image_chapter(
+                    built = self._kpage_build_image_chapter(
                         image_files, chapter_name)
+                    read_type = api_result.get('readType') or ''
+                    if built:
+                        built['_kpageReadType'] = read_type
+                    if built and self.kpage_ocr and read_type.lower() != 'scroll':
+                        return self._kpage_ocr_chapter(built, target) or built
+                    return built
 
                 raw_chunks = api_result.get('chunks', [])
                 json_chunks = [r.encode('utf-8') for r in raw_chunks]

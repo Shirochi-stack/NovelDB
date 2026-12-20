@@ -652,6 +652,18 @@ def sources_form(context: AppContext) -> Form:
     f.check("Keep filler pages", "sources.kpage.keep_filler")
     f.check("Drop repeated images", "sources.kpage.dedupe_images")
     f.spin("Leading images to check", "sources.kpage.dedupe_leading_images", 0, 20)
+    if features.has_ocr():
+        from noveldb.core.external import kpage_ocr
+
+        f.check("OCR novel pages (novels served as page images)", "sources.kpage.ocr_pages")
+        f.combo("OCR model", "sources.kpage.ocr_model",
+                {key: label for key, (label, *_rest) in kpage_ocr.MODELS.items()})
+        f.text("Custom model id", "sources.kpage.ocr_custom_model", "Hugging Face id, e.g. owner/name")
+        f.add_hint("Some kpage novels have no text, only pages with the prose drawn on them. With OCR on, "
+                   "those pages are read into text; illustrations and webtoon chapters stay pictures. "
+                   "The model downloads on first use into the app's data folder. A custom id (an ONNX line "
+                   "recognizer with its character list, or a GGUF model with its mmproj) replaces the "
+                   "model chosen above.")
     f.add_section("ntk")
     f.check("Use the npia cover when the book is also on npia", "sources.ntk_npia_cover")
     f.add_section("syosetu")

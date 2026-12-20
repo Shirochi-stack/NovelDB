@@ -190,6 +190,15 @@ class ExternalPipelineMixin:
         """Thread-safe: enqueue a log message."""
         self._msg_queue.put(("log", text))
 
+    def _kpage_ocr_choice(self):
+        """(model, custom id) when kpage novel pages are read with OCR, else None."""
+        enabled = getattr(self, "_var_kpage_ocr_pages", None)
+        if not (enabled and enabled.get()):
+            return None
+        model = getattr(self, "_var_kpage_ocr_model", None)
+        custom = getattr(self, "_var_kpage_ocr_custom_model", None)
+        return (model.get() if model else "") or "qota", (custom.get() if custom else "") or ""
+
     def _apply_scraper_options(self):
         """Copy current dialog options into the scraper instance."""
         if not self._scraper:
@@ -201,6 +210,7 @@ class ExternalPipelineMixin:
             self._var_kpage_skip_last_page.get()
         )
         self._scraper.kpage_keep_filler = self._var_kpage_keep_filler.get()
+        self._scraper.kpage_ocr = ExternalPipelineMixin._kpage_ocr_choice(self)
         self._scraper.ntk_prefer_npia_cover = (
             self._var_ntk_npia_cover.get()
         )
@@ -441,6 +451,29 @@ class ExternalPipelineMixin:
             if raw and not looks_like_picture(raw):
                 return True
         return False
+
+    def _kpage_cached_ocr_differs(self, cached):
+        """True for a cached kpage page-image chapter read another way than OCR is set now.
+
+        OCR on: a page-image chapter saved as pictures (not a webtoon) is read again, and one
+        another model read too. OCR off: a chapter saved as OCR text is read again as pictures.
+        """
+        if not isinstance(cached, dict):
+            return False
+        choice = ExternalPipelineMixin._kpage_ocr_choice(self)
+        read_by = cached.get('_kpageOcr')
+        if read_by:
+            if choice is None:
+                return True
+            from noveldb.core.external import kpage_ocr
+
+            try:
+                return kpage_ocr.resolve(*choice).key != read_by
+            except kpage_ocr.OcrUnavailable:
+                return False
+        if choice is None or 'kpage-image-chapter' not in str(cached.get('contentHtml') or ''):
+            return False
+        return str(cached.get('_kpageReadType') or '').lower() != 'scroll'
 
     def _cache_external_result_images(self, result):
         """Attach downloaded image bytes so cached chapters are self-contained."""
@@ -934,6 +967,7 @@ class ExternalPipelineMixin:
                         or (is_kobo and not cache_images)
                         or ExternalPipelineMixin._cached_image_addresses_expired(cached)
                         or ExternalPipelineMixin._cached_images_unusable(cached)
+                        or ExternalPipelineMixin._kpage_cached_ocr_differs(self, cached)
                     ):
                         cache_entries.pop(cache_key, None)
                         save_checkpoint(cache_key, None)

@@ -264,6 +264,11 @@ class KpageSettings:
     keep_filler: bool = False
     dedupe_images: bool = True
     dedupe_leading_images: int = 2
+    # Novels served as page images: read their text pages with OCR (kpage_ocr.py). The model is
+    # one of kpage_ocr.MODELS; a Hugging Face id in ocr_custom_model is used instead when set.
+    ocr_pages: bool = False
+    ocr_model: str = "qota"
+    ocr_custom_model: str = ""
 
 
 @dataclass(frozen=True)

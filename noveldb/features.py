@@ -46,6 +46,11 @@ def has_playwright() -> bool:
     return _installed("playwright")
 
 
+def has_ocr() -> bool:
+    """kpage novel pages can be read with OCR (Full builds: RapidOCR's runtime runs the models)."""
+    return has_playwright() and _installed("rapidocr_onnxruntime")
+
+
 def has_webengine() -> bool:
     """The Catalog and the Google login can be embedded (Full and Lite builds)."""
     if _disabled("WEBENGINE") or variant() == "turbolite":
