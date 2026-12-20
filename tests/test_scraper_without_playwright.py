@@ -14,6 +14,9 @@ sys.modules["playwright"] = None
 sys.modules["playwright.sync_api"] = None
 import external_scraper as es
 result = {"available": es.PLAYWRIGHT_AVAILABLE}
+result["driver"] = type(es.sync_playwright()).__module__
+import os
+os.environ["NOVELDB_DISABLE_SYSTEM_BROWSER"] = "1"
 try:
     es.sync_playwright()
 except es.BrowserUnavailableError as exc:
@@ -40,8 +43,9 @@ def _run(env_extra=None):
 def test_scraper_imports_and_explains_when_playwright_is_missing():
     result = _run()
     assert result["available"] is False
-    # No QApplication here (as on the command line or in TurboLite): no QtWebEngine fallback either.
-    assert "Full and Lite apps" in result["error"]
+    # No QApplication here (as on the command line or in TurboLite): the computer's own browser.
+    assert result["driver"] == "noveldb.core.external.cdp_browser"
+    assert "switched off" in result["error"]
     assert result["timeout_class"] is True
     assert result["scraper"] == "ExternalScraper"
 

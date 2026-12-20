@@ -65,7 +65,10 @@ class ExternalJob(ExternalPipelineMixin):
     def stop(self) -> None:
         if self._downloading:
             # Said at once: the step in hand (a page load, a browser opening) still has to end.
-            self._log("Stopping... the step in progress ends first.")
+            self._log("Stopping... the step in progress ends first."
+                      + (" The chapters downloaded so far are then saved; pressing Stop again skips that."
+                         if self._active_generate_on_stop and getattr(self.cancel_token, "presses", 0) <= 1
+                         else ""))
         self._downloading = False
         self._download_cancelled = True
         if self._scraper is not None:

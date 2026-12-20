@@ -96,6 +96,164 @@ def installed_browser() -> tuple:
     return "", ""
 
 
+def brave_candidates() -> list:
+    if sys.platform == "win32":
+        return _windows_candidates("BraveSoftware", "Brave-Browser", "Application", "brave.exe")
+    if sys.platform == "darwin":
+        return ["/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+                os.path.expanduser("~/Applications/Brave Browser.app/Contents/MacOS/Brave Browser")]
+    return ["/opt/brave.com/brave/brave", shutil.which("brave-browser") or "", shutil.which("brave") or ""]
+
+
+def chromium_candidates() -> list:
+    if sys.platform == "win32":
+        return _windows_candidates("Chromium", "Application", "chrome.exe")
+    if sys.platform == "darwin":
+        return ["/Applications/Chromium.app/Contents/MacOS/Chromium",
+                os.path.expanduser("~/Applications/Chromium.app/Contents/MacOS/Chromium")]
+    # A snap's launcher refuses a profile outside the user's home on some systems, but it still runs.
+    return [shutil.which("chromium") or "", shutil.which("chromium-browser") or "",
+            "/usr/lib/chromium/chromium", "/usr/lib/chromium-browser/chromium-browser"]
+
+
+def system_browser() -> tuple:
+    """(kind, executable) for the TurboLite driver (cdp_browser): the custom program, Chrome, Edge,
+    Brave, Chromium, or the portable Chromium already downloaded; ("", "") when there is none."""
+    kind, path = installed_browser()
+    if path:
+        return kind, path
+    for kind, candidates in (("Brave", brave_candidates()), ("Chromium", chromium_candidates())):
+        path = _first(candidates)
+        if path:
+            return kind, path
+    path = portable_executable()
+    if path:
+        return "portable", path
+    return "", ""
+
+
+# -- the portable Chromium (TurboLite, nothing installed) ---------------------------------------
+
+# Chrome for Testing: Google's portable Chrome builds, one zip per platform, no installer.
+PORTABLE_INDEX = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json"
+
+
+def _portable_platform() -> str:
+    import platform
+
+    machine = platform.machine().lower()
+    if sys.platform == "win32":
+        return "win64" if sys.maxsize > 2 ** 32 else "win32"
+    if sys.platform == "darwin":
+        return "mac-arm64" if machine in ("arm64", "aarch64") else "mac-x64"
+    return "linux64"
+
+
+def portable_dir() -> Path:
+    from noveldb.core import paths
+
+    return paths.data_dir() / "browsers" / "chrome-for-testing"
+
+
+def _portable_binary(folder: Path) -> Path:
+    if sys.platform == "win32":
+        names = ["chrome.exe"]
+    elif sys.platform == "darwin":
+        names = ["Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"]
+    else:
+        names = ["chrome"]
+    for name in names:
+        for found in folder.glob(f"*/{name}"):
+            return found
+    return folder / names[0]
+
+
+def portable_executable() -> str:
+    """The downloaded portable Chromium, if a complete one is there."""
+    root = portable_dir()
+    if not root.is_dir():
+        return ""
+    for folder in sorted((p for p in root.iterdir() if p.is_dir()), reverse=True):
+        if (folder / "INSTALLATION_COMPLETE").is_file():
+            binary = _portable_binary(folder)
+            if binary.is_file():
+                return str(binary)
+    return ""
+
+
+def install_portable(log=None) -> str:
+    """Download the portable Chromium once into the app's data folder; returns its executable.
+
+    Used only when no Chromium-family browser is installed, so a TurboLite user never has to install
+    one by hand.
+    """
+    import requests
+    import zipfile
+
+    say = log or (lambda _text: None)
+    with _lock:
+        found = portable_executable()
+        if found:
+            return found
+        target = _portable_platform()
+        index = requests.get(PORTABLE_INDEX, timeout=30).json()
+        stable = index["channels"]["Stable"]
+        version = stable["version"]
+        url = next(item["url"] for item in stable["downloads"]["chrome"] if item["platform"] == target)
+        root = portable_dir()
+        root.mkdir(parents=True, exist_ok=True)
+        archive = root / f"chrome-{version}-{target}.zip.part"
+        say(f"No Chrome, Edge or Brave found: downloading a portable Chromium {version} for the hidden "
+            "browser (about 150 MB, first time only)...")
+        with requests.get(url, stream=True, timeout=60) as response:
+            response.raise_for_status()
+            total = int(response.headers.get("content-length") or 0)
+            done, shown = 0, -1
+            with open(archive, "wb") as handle:
+                for chunk in response.iter_content(1 << 20):
+                    handle.write(chunk)
+                    done += len(chunk)
+                    step = done * 10 // total if total else -1
+                    if step != shown and step >= 0:
+                        say(f"[Browser] ... {step * 10}%")
+                        shown = step
+        folder = root / version
+        staging = root / f"{version}.extracting"
+        shutil.rmtree(staging, ignore_errors=True)
+        with zipfile.ZipFile(archive) as bundle:
+            for member in bundle.infolist():
+                extracted = bundle.extract(member, staging)
+                mode = (member.external_attr >> 16) & 0o777
+                if mode and os.name != "nt":
+                    os.chmod(extracted, mode)
+                elif os.name != "nt" and not member.is_dir():
+                    os.chmod(extracted, 0o755)
+            # Symbolic links inside the macOS app bundle (Frameworks) are stored as small files.
+            if sys.platform == "darwin":
+                for member in bundle.infolist():
+                    if ((member.external_attr >> 16) & 0o170000) == 0o120000:
+                        link = staging / member.filename
+                        destination = bundle.read(member).decode("utf-8")
+                        link.unlink(missing_ok=True)
+                        os.symlink(destination, link)
+        archive.unlink(missing_ok=True)
+        shutil.rmtree(folder, ignore_errors=True)
+        staging.rename(folder)
+        binary = _portable_binary(folder)
+        if not binary.is_file():
+            raise RuntimeError(f"The portable Chromium download has no browser program ({url}).")
+        if sys.platform == "darwin":
+            # Downloaded with requests, so there is no quarantine flag; clear one anyway.
+            subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(folder)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        (folder / "INSTALLATION_COMPLETE").write_text(version, encoding="utf-8")
+        for old in root.iterdir():
+            if old.is_dir() and old != folder:
+                shutil.rmtree(old, ignore_errors=True)
+        say(f"Portable Chromium saved to {folder}")
+        return str(binary)
+
+
 # -- the downloaded Chromium --------------------------------------------------------------------
 
 def _default_playwright_dir() -> Path:

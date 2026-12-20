@@ -47,8 +47,16 @@ def has_playwright() -> bool:
 
 
 def has_browser() -> bool:
-    """Sources that need a browser can run: Playwright (Full), or QtWebEngine in the app (Lite)."""
-    return has_playwright() or has_webengine()
+    """Sources that need a browser can run: Playwright (Full), QtWebEngine in the app (Lite), or the
+    computer's own Chrome/Edge/Brave/Chromium, a portable Chromium downloaded when there is none
+    (TurboLite, noveldb/core/external/cdp_browser.py). Always true unless switched off."""
+    return has_playwright() or has_webengine() or has_system_browser()
+
+
+def has_system_browser() -> bool:
+    """The TurboLite driver may start the computer's own Chromium-family browser (downloading a
+    portable one when there is none)."""
+    return not _disabled("SYSTEM_BROWSER")
 
 
 def has_ocr() -> bool:

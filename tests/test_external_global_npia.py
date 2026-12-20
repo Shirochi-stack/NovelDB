@@ -699,7 +699,8 @@ def test_native_chapter_retry_uses_random_interval_range(monkeypatch):
     )
 
     assert result['chapterName'] == 'One'
-    assert sleeps == [0.4]
+    # The wait is slept in short slices so Stop can end it.
+    assert abs(sum(sleeps) - 0.4) < 1e-9 and max(sleeps) <= 0.25
 
 
 def test_signed_image_cookies_are_only_forwarded_to_npia_cdn():

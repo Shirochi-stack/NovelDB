@@ -611,6 +611,9 @@ class BrowserContext:
     def set_extra_http_headers(self, headers):
         _gui(lambda: self._interceptor.headers.update({str(k): str(v) for k, v in dict(headers).items()}))
 
+    def _extra_headers(self):
+        return _gui(lambda: dict(self._interceptor.headers))
+
     def add_init_script(self, script=None, path=None):
         source = _script_text(script, path)
 
@@ -1765,7 +1768,7 @@ class APIRequestContext:
         url = str(url_or_request)
         context = self._context
         sent = {"User-Agent": context.user_agent} if context.user_agent else {}
-        sent.update(_gui(lambda: dict(context._interceptor.headers)))
+        sent.update(context._extra_headers())
         sent.update({str(k): str(v) for k, v in (headers or {}).items()})
         if not any(key.lower() == "cookie" for key in sent):
             jar = "; ".join(f"{c['name']}={c['value']}" for c in context.cookies(url))

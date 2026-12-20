@@ -108,7 +108,7 @@ class BrowserUnavailableError(RuntimeError):
     """A source needs a browser, but this build of NovelDB has neither Playwright nor QtWebEngine."""
 
 
-def sync_playwright():
+def sync_playwright(log=None):
     if _sync_playwright is None:
         try:
             from noveldb.qt import webengine_browser
@@ -116,8 +116,14 @@ def sync_playwright():
             webengine_browser = None
         if webengine_browser is not None and webengine_browser.available():
             return webengine_browser.sync_playwright()
+        # TurboLite (and the command line): the computer's own Chrome, Edge, Brave or Chromium, or a
+        # portable Chromium the app downloads once when none is installed.
+        from noveldb import features
+        if features.has_system_browser():
+            from noveldb.core.external import cdp_browser
+            return cdp_browser.sync_playwright(log)
         raise BrowserUnavailableError(
-            "This source needs a browser, which the Full and Lite apps include."
+            "This source needs a browser, which is switched off (NOVELDB_DISABLE_SYSTEM_BROWSER)."
         )
     return _sync_playwright()
 
@@ -281,6 +287,10 @@ class ExternalScraper(SiteEnginesMixin):
     def __init__(self, logger=None):
         self._raw_log = logger or (lambda msg: None)
         self._stop_requested = False
+        if logger is not None:
+            # The TurboLite browser says here when it downloads its portable Chromium.
+            from noveldb.core.external import cdp_browser
+            cdp_browser.default_log(self.log)
 
         # Load JS files once
         try:
@@ -3566,6 +3576,19 @@ class ExternalScraper(SiteEnginesMixin):
         for path in candidates:
             if path and os.path.exists(path):
                 return path
+        # Brave, Chromium, or the portable Chromium; without Playwright (TurboLite) the portable one
+        # is downloaded now, so these flows never ask the user to install a browser.
+        from noveldb.core import browser_install
+        _kind, path = browser_install.system_browser()
+        if path:
+            return path
+        from noveldb import features
+        if not features.has_playwright() and features.has_system_browser():
+            try:
+                from noveldb.core.external import cdp_browser
+                return browser_install.install_portable(cdp_browser._log)
+            except Exception:
+                return None
         return None
 
     @staticmethod
@@ -4889,17 +4912,19 @@ class ExternalScraper(SiteEnginesMixin):
             return minimum
         return random.uniform(minimum, maximum)
 
-    @classmethod
-    def _sleep_interval(cls, interval=0.5, interval_max=None,
+    def _sleep_interval(self, interval=0.5, interval_max=None,
                         minimum=0.0):
-        """Sleep once using a normalized random delay and optional floor."""
-        low, high = cls._normalize_interval_range(interval, interval_max)
+        """Sleep once using a normalized random delay and optional floor; Stop cuts it short."""
+        low, high = self._normalize_interval_range(interval, interval_max)
         floor = max(0.0, min(300.0, float(minimum or 0.0)))
         low = max(low, floor)
         high = max(high, low)
         delay = low if low == high else random.uniform(low, high)
-        if delay > 0:
-            time.sleep(delay)
+        left = delay
+        while left > 0 and not getattr(self, '_stop_requested', False):
+            step = min(0.25, left)
+            time.sleep(step)
+            left -= step
         return delay
 
     def start(self):
@@ -5417,6 +5442,10 @@ class ExternalScraper(SiteEnginesMixin):
             and "'floor' value must be a positive integer" in text
         ):
             return
+        # A fetch that was still refused (403) after its own last retry: the retry passes count these
+        # to stop early on a site that blocks the chapter (pipeline.py).
+        if "[ND-Fetch] Retry 3/3" in text and "(HTTP 403)" in text:
+            self.fetch_refusals = getattr(self, 'fetch_refusals', 0) + 1
         # Show bridge messages, fetch retries, init info, and actual errors
         if (
             "[ND-Bridge]" in text

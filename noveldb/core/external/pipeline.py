@@ -1241,10 +1241,20 @@ class ExternalPipelineMixin:
                     if (data is None and self._downloading and not is_npia
                             and not abort_reason):
                         chapter = selected[idx]
+                        refused_passes = 0
                         for retry_attempt in range(1, retry_passes + 1):
                             if (not self._downloading or getattr(
                                     self._scraper, 'abort_reason', '')):
                                 break
+                            if refused_passes >= 2:
+                                # Refused (HTTP 403) through every fetch retry, twice running: the
+                                # site is blocking it, and the remaining passes would only wait.
+                                self._log(
+                                    f"  [{idx + 1}/{total}] The site keeps refusing this chapter "
+                                    "(HTTP 403); skipping its remaining retries."
+                                )
+                                break
+                            refusals_before = getattr(self._scraper, 'fetch_refusals', 0)
                             self._log(
                                 f"  [{idx + 1}/{total}] Failed to fetch, "
                                 f"retry {retry_attempt}/{retry_passes}"
@@ -1260,6 +1270,9 @@ class ExternalPipelineMixin:
                             data = self._scraper.parse_chapter(
                                 start + idx, chapter, **retry_options
                             )
+                            if not data:
+                                refused = getattr(self._scraper, 'fetch_refusals', 0) > refusals_before
+                                refused_passes = refused_passes + 1 if refused else 0
                             if data:
                                 if data.get('_locked'):
                                     break
@@ -1273,7 +1286,7 @@ class ExternalPipelineMixin:
                                         "Retry succeeded."
                                     )
                                 break
-                        if (data is None and self._downloading
+                        if (data is None and self._downloading and refused_passes < 2
                                 and not getattr(
                                     self._scraper, 'abort_reason', '')):
                             self._log(
