@@ -96,7 +96,7 @@ private final class EarlyChapters: @unchecked Sendable {
         guard case .content(let chapter) = result else { return }
         lock.withLock { () -> Void in
             guard !ending else { return }
-            let files = chapter.images.map { $0.filename }
+            let files = chapter.everyImage().map { $0.filename }
             // An image two chapters share belongs to the image step that has every chapter at once.
             let shared = files.contains { names.contains($0) }
             names.formUnion(files)
@@ -386,9 +386,15 @@ public struct DownloadPipeline: Sendable {
 
         var chapters: [ChapterContent] = []
         var skipped: [(ChapterRef, String)] = []
+        // The page images of a chapter read by OCR are for the Folder, ZIP and CBZ outputs only.
+        let wantsPages = shared.formats.contains { $0 == .folder || $0 == .zip || $0 == .cbz }
         for result in results {
             switch result {
             case .content(var content):
+                if skipImages || !wantsPages {
+                    content.pages = []
+                    content.pagesTitle = nil
+                }
                 if skipImages {
                     content.images = []
                     content.html = content.html.replacingOccurrences(
@@ -397,6 +403,7 @@ public struct DownloadPipeline: Sendable {
                 }
                 if toSimplified {
                     content.ref.title = ChineseScript.toSimplified(content.ref.title)
+                    content.pagesTitle = content.pagesTitle.map { ChineseScript.toSimplified($0) }
                     content.html = ChineseScript.toSimplified(content.html)
                 }
                 chapters.append(content)
@@ -413,9 +420,9 @@ public struct DownloadPipeline: Sendable {
             logger.log(.info, "\(earlier.count) chapter\(earlier.count == 1 ? " was" : "s were") prepared for the Folder/ZIP output while the chapters were read")
         }
         // The image step finishes after the chapters and can be far longer than them: say what it counts.
-        let imageFiles = Set(chapters.flatMap { $0.images.map { $0.filename } }).count
+        let imageFiles = Set(chapters.flatMap { $0.everyImage().map { $0.filename } }).count
         if imageFiles > 0 && !settings.images.saveImageURLsOnly {
-            let withImages = chapters.filter { !$0.images.isEmpty }.count
+            let withImages = chapters.filter { !$0.everyImage().isEmpty }.count
             let early = prefetch?.started ?? 0
             logger.log(.info, "Downloading \(imageFiles) image\(imageFiles == 1 ? "" : "s") from \(withImages) of \(chapters.count) chapters"
                 + (early > 0 ? "; \(early) started while the chapters were read" : ""))
@@ -468,6 +475,9 @@ public struct DownloadPipeline: Sendable {
         }
 
         let bundle = BookBundle(book: outputBook, chapters: chapters, images: imageOutput.images, cover: cover, settings: settings)
+        // The page images of a chapter read by OCR go to the Folder, ZIP and CBZ outputs only: the EPUB,
+        // PDF and HTML (which add every image they are given) get the book without them.
+        let textBundle = Self.withoutPageImages(bundle)
         let baseName = Writers.baseName(for: outputBook, settings: shared)
         var files: [URL] = []
         for format in shared.formats {
@@ -479,6 +489,7 @@ public struct DownloadPipeline: Sendable {
                     logger.log(.info, "Skipping CBZ chapter " + String(ref.index) + ": " + ref.title + " (no images)")
                 }
             }
+            let formatBundle = format == .folder || format == .zip || format == .cbz ? bundle : textBundle
             var file: URL
             do {
                 if let prepared, format == .folder || format == .zip {
@@ -488,14 +499,14 @@ public struct DownloadPipeline: Sendable {
                     }
                     file = try prepared.publish(format, baseName: baseName)
                 } else {
-                    file = try await writer.write(bundle, baseName: baseName, to: outputDirectory)
+                    file = try await writer.write(formatBundle, baseName: baseName, to: outputDirectory)
                 }
             } catch OutputError.nothingToWrite(let reason) {
                 logger.log(.warning, reason)
                 continue
             }
             if let targetMB = settings.images.recompressTargetMB, targetMB > 0, format == .epub || format == .pdf {
-                file = try await shrink(file, bundle: bundle, writer: writer, baseName: baseName, targetBytes: Int(targetMB * 1_048_576))
+                file = try await shrink(file, bundle: formatBundle, writer: writer, baseName: baseName, targetBytes: Int(targetMB * 1_048_576))
             }
             files.append(file)
             let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -629,6 +640,18 @@ public struct DownloadPipeline: Sendable {
             }
         }
         return opened
+    }
+
+    /// The book for the outputs that write text (EPUB, TXT, PDF, HTML): without the page images of the
+    /// chapters read by OCR, which only the Folder, ZIP and CBZ outputs write. The bundle itself when
+    /// no chapter has pages.
+    static func withoutPageImages(_ bundle: BookBundle) -> BookBundle {
+        let pageNames = Set(bundle.chapters.flatMap { $0.pages.map(\.filename) })
+        guard !pageNames.isEmpty else { return bundle }
+        let pictureNames = Set(bundle.chapters.flatMap { $0.images.map(\.filename) })
+        var text = bundle
+        for name in pageNames.subtracting(pictureNames) { text.images[name] = nil }
+        return text
     }
 
     public static func select(_ chapters: [ChapterRef], shared: SharedSettings) -> [ChapterRef] {

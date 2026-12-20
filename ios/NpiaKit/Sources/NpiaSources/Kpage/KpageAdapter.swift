@@ -581,7 +581,9 @@ public struct KpageAdapter: SourceAdapter {
         log("[kpage] OCR: \(ref.title): \(texts) text page(s), \(pictures.count) picture(s) (\(Int(ProcessInfo.processInfo.systemUptime - started))s)")
         var named = ref
         named.title = heading
-        return .content(ChapterContent(ref: named, html: html, images: pictures))
+        // The Folder, ZIP and CBZ outputs are the page images, as without OCR: the pages as they came
+        // and the chapter's name from the list. The OCR text is the EPUB's, TXT's and PDF's.
+        return .content(ChapterContent(ref: named, html: html, images: pictures, pages: pages, pagesTitle: ref.title))
     }
 
     /// The cover page repeated at the start of later OCR chapters is removed from them (reading order).

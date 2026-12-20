@@ -42,8 +42,10 @@ public struct FolderWriter: BookWriter {
             try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
         }
 
-        public func append(_ chapter: ChapterContent, images available: [String: Data]) throws {
+        public func append(_ content: ChapterContent, images available: [String: Data]) throws {
             try Task.checkCancellation()
+            // A chapter read by OCR is written as its page images under the list's name, with no text.
+            let chapter = content.pageView()
             let fm = FileManager.default
             let stitching = options.webtoonExport == true && options.stitchingEnabled && !options.saveImageURLsOnly
             let subfolders = stitching && options.chapterFoldersEnabled

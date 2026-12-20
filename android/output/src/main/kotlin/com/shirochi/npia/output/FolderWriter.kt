@@ -37,8 +37,10 @@ class FolderWriter(override val format: OutputFormat) : BookWriter {
         private val subfolders = stitch != null && options.stitchChapterFolders
         private val encode = processor?.takeIf { options.compressAfterStitch }
 
-        suspend fun append(chapter: ChapterContent, available: Map<String, ByteArray>): Unit = withContext(Dispatchers.IO) {
+        suspend fun append(content: ChapterContent, available: Map<String, ByteArray>): Unit = withContext(Dispatchers.IO) {
             ensureActive()
+            // A chapter read by OCR is written as its page images under the list's name, with no text.
+            val chapter = content.pageView()
             val images = chapter.images.mapIndexedNotNull { index, image ->
                 available[image.filename]?.let { Triple(index + 1, extension(image.filename), it) }
             }

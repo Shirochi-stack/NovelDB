@@ -107,11 +107,49 @@ public struct ChapterContent: Codable, Sendable, Hashable {
     /// XHTML body fragment; images reference `ImageRef.filename`.
     public var html: String
     public var images: [ImageRef]
+    /// A chapter read by OCR (kpage): its original page images, in order. The EPUB, TXT, PDF and HTML
+    /// outputs use the text in `html`; the Folder, ZIP and CBZ outputs write these pages as they are
+    /// (see `pageView`), under `pagesTitle`.
+    public var pages: [ImageRef]
+    /// The chapter's name from the episode list, for the page images (nil: the chapter's own title).
+    public var pagesTitle: String?
 
-    public init(ref: ChapterRef, html: String, images: [ImageRef] = []) {
+    public init(ref: ChapterRef, html: String, images: [ImageRef] = [], pages: [ImageRef] = [], pagesTitle: String? = nil) {
         self.ref = ref
         self.html = html
         self.images = images
+        self.pages = pages
+        self.pagesTitle = pagesTitle
+    }
+
+    private enum CodingKeys: String, CodingKey { case ref, html, images, pages, pagesTitle }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        ref = try values.decode(ChapterRef.self, forKey: .ref)
+        html = try values.decode(String.self, forKey: .html)
+        images = try values.decodeIfPresent([ImageRef].self, forKey: .images) ?? []
+        pages = try values.decodeIfPresent([ImageRef].self, forKey: .pages) ?? []
+        pagesTitle = try values.decodeIfPresent(String.self, forKey: .pagesTitle)
+    }
+
+    /// The chapter as the image outputs (Folder, ZIP, CBZ) write it: its pages, no text. Itself when it has no pages.
+    public func pageView() -> ChapterContent {
+        guard !pages.isEmpty else { return self }
+        var view = self
+        if let pagesTitle { view.ref.title = pagesTitle }
+        view.html = ""
+        view.images = pages
+        view.pages = []
+        view.pagesTitle = nil
+        return view
+    }
+
+    /// Every image the chapter needs downloaded or encoded: its pages, then any picture not among them.
+    public func everyImage() -> [ImageRef] {
+        guard !pages.isEmpty else { return images }
+        var seen = Set<String>()
+        return (pages + images).filter { seen.insert($0.filename).inserted }
     }
 }
 

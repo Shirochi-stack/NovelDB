@@ -76,7 +76,7 @@ class EarlyChapters(
         if (result !is ChapterResult.Content || ending) return
         val chapter = result.content
         synchronized(names) {
-            val files = chapter.images.map { it.filename }
+            val files = chapter.everyImage().map { it.filename }
             // An image two chapters share belongs to the image step that has every chapter at once.
             val shared = files.any { it in names }
             names += files
@@ -123,6 +123,25 @@ class EarlyChapters(
     fun close() {
         ending = true
         scope.cancel()
+    }
+}
+
+/** An image map without some names (the page images of an OCR chapter, which only the Folder, ZIP and CBZ outputs write). */
+internal class ExcludingImages(private val base: Map<String, ByteArray>, private val excluded: Set<String>) : AbstractMap<String, ByteArray>() {
+    override val keys: Set<String> get() = base.keys.filterTo(LinkedHashSet()) { it !in excluded }
+    override val size: Int get() = keys.size
+    override fun containsKey(key: String): Boolean = key !in excluded && base.containsKey(key)
+    override fun get(key: String): ByteArray? = if (key in excluded) null else base[key]
+
+    override val entries: Set<Map.Entry<String, ByteArray>> = object : AbstractSet<Map.Entry<String, ByteArray>>() {
+        override val size: Int get() = this@ExcludingImages.size
+        override fun iterator(): Iterator<Map.Entry<String, ByteArray>> =
+            keys.asSequence().map { name ->
+                object : Map.Entry<String, ByteArray> {
+                    override val key = name
+                    override val value: ByteArray get() = base.getValue(name)
+                }
+            }.iterator()
     }
 }
 

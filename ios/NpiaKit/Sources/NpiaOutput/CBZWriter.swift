@@ -53,7 +53,9 @@ public struct CBZWriter: BookWriter {
 
         """
         entries.append(Entry(path: "ComicInfo.xml", data: Data(info.utf8), compressed: true))
-        for chapter in bundle.chapters where !chapter.ref.isNotice {
+        for content in bundle.chapters where !content.ref.isNotice {
+            // A chapter read by OCR keeps its page images and its name from the list.
+            let chapter = content.pageView()
             let images = chapter.images.compactMap { ref in bundle.images[ref.filename].map { (ref.filename, $0) } }
             guard !images.isEmpty else { continue }
             let number = max(1, chapter.ref.index)
@@ -70,7 +72,7 @@ public struct CBZWriter: BookWriter {
 
     /// Chapters that contribute nothing to the archive, for the job log.
     public static func chaptersWithoutImages(_ bundle: BookBundle) -> [ChapterRef] {
-        bundle.chapters.filter { chapter in
+        bundle.chapters.map { $0.pageView() }.filter { chapter in
             !chapter.ref.isNotice && !chapter.images.contains { bundle.images[$0.filename] != nil }
         }.map(\.ref)
     }

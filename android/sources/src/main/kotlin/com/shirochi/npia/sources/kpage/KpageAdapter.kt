@@ -472,7 +472,9 @@ class KpageAdapter : SourceAdapter {
         }
         cover?.let { coverPages[ref.id] = it } ?: coverPages.remove(ref.id)
         log("[kpage] OCR: ${ref.title}: $texts text page(s), ${pictures.size} picture(s) (${(System.nanoTime() - started) / 1_000_000_000}s)")
-        return ChapterResult.Content(ChapterContent(ref.copy(title = heading), html.toString(), pictures))
+        // The Folder, ZIP and CBZ outputs are the page images, as without OCR: the pages as they came
+        // and the chapter's name from the list. The OCR text is the EPUB's, TXT's and PDF's.
+        return ChapterResult.Content(ChapterContent(ref.copy(title = heading), html.toString(), pictures, pages = pages.toList(), pagesTitle = ref.title))
     }
 
     /** The cover page repeated at the start of later OCR chapters is removed from them (reading order). */

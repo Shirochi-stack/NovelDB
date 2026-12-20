@@ -65,7 +65,9 @@ class CbzWriter : BookWriter {
             out += "ComicInfo.xml" to { infoBytes }
             val numbered = bundle.settings.effective(book.source).numberChapters
             val used = mutableSetOf<String>()
-            for (chapter in OutputSupport.readingOrder(bundle.chapters)) {
+            for (content in OutputSupport.readingOrder(bundle.chapters)) {
+                // A chapter read by OCR keeps its page images and its name from the list.
+                val chapter = content.pageView()
                 val images = chapter.images.map { it.filename }.filter { bundle.images.containsKey(it) }
                 if (images.isEmpty()) continue
                 var number = maxOf(1, chapter.ref.index)

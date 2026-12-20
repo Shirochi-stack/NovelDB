@@ -86,7 +86,23 @@ data class ChapterContent(
     /** XHTML body fragment; images reference `ImageRef.filename`. */
     val html: String,
     val images: List<ImageRef> = emptyList(),
-)
+    /**
+     * A chapter read by OCR (kpage): its original page images, in order. The EPUB, TXT, PDF and HTML
+     * outputs use the text in [html]; the Folder, ZIP and CBZ outputs write these pages as they are
+     * (see [pageView]), under [pagesTitle].
+     */
+    val pages: List<ImageRef> = emptyList(),
+    /** The chapter's name from the episode list, for the page images (null: the chapter's own title). */
+    val pagesTitle: String? = null,
+) {
+    /** The chapter as the image outputs (Folder, ZIP, CBZ) write it: its pages, no text. Itself when it has no pages. */
+    fun pageView(): ChapterContent =
+        if (pages.isEmpty()) this
+        else copy(ref = pagesTitle?.let { ref.copy(title = it) } ?: ref, html = "", images = pages, pages = emptyList(), pagesTitle = null)
+
+    /** Every image the chapter needs downloaded or encoded: its pages, then any picture not among them. */
+    fun everyImage(): List<ImageRef> = if (pages.isEmpty()) images else (pages + images).distinctBy { it.filename }
+}
 
 sealed class ChapterResult {
     abstract val ref: ChapterRef

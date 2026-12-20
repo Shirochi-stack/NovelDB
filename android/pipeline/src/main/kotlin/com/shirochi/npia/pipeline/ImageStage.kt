@@ -59,13 +59,14 @@ class ImageStage(
         }
 
         // One download per file name, in reading order.
-        val unique = chapters.flatMap { it.images }.distinctBy { it.filename }
-        val pageOf = chapters.flatMap { chapter -> chapter.images.map { it.filename to chapter.ref.url } }.toMap()
+        // A chapter read by OCR has its pages too (the Folder, ZIP and CBZ outputs): they come before its pictures.
+        val unique = chapters.flatMap { it.everyImage() }.distinctBy { it.filename }
+        val pageOf = chapters.flatMap { chapter -> chapter.everyImage().map { it.filename to chapter.ref.url } }.toMap()
         // The desktop's label for each image's log lines: "[12] Image #3 [Chapter title]".
         val labelOf = HashMap<String, String>()
         for (chapter in chapters) {
             val number = (if (chapter.ref.isNotice) "N" else "") + chapter.ref.index
-            chapter.images.forEachIndexed { position, image ->
+            chapter.everyImage().forEachIndexed { position, image ->
                 labelOf.getOrPut(image.filename) { "[$number] Image #${position + 1} [${chapter.ref.title}]" }
             }
         }
@@ -84,7 +85,8 @@ class ImageStage(
         suspend fun publishReady() {
             if (onChapterReady == null) return
             while (nextChapter < ordered.size) {
-                val chapter = ordered[nextChapter]
+                // The Folder/ZIP view of the chapter: its page images under the list's name (a chapter read by OCR).
+                val chapter = ordered[nextChapter].pageView()
                 if (chapter.images.any { it.filename in unfinished }) break
                 val names = chapter.images.map { it.filename }.distinct()
                 val ready = names.mapNotNull { name -> panels[name]?.let { name to it } }.toMap()
@@ -238,7 +240,10 @@ class ImageStage(
             val images = chapter.images.filter { it.filename in kept }.map { ref ->
                 ImageRef(ref.url, renames[ref.filename] ?: ref.filename)
             }
-            return chapter.copy(html = html, images = images)
+            val pages = chapter.pages.filter { it.filename in kept }.map { ref ->
+                ImageRef(ref.url, renames[ref.filename] ?: ref.filename)
+            }
+            return chapter.copy(html = html, images = images, pages = pages)
         }
 
         /** `saveImageUrlsOnly`: point every reference at the remote URL and download nothing. */

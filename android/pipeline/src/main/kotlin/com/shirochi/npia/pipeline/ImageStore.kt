@@ -31,13 +31,19 @@ class ImageStore private constructor(private val dir: File) : Closeable {
 
     /** Takes a finished chapter's image bytes (`SourceContext.keep`): they wait here until the image stage. */
     fun keep(result: ChapterResult): ChapterResult {
-        if (result !is ChapterResult.Content || result.content.images.none { it.data != null }) return result
-        val images = result.content.images.map { ref ->
-            val data = ref.data ?: return@map ref
-            put(HELD + ref.filename, data)
-            ImageRef(ref.url, ref.filename)
+        val content = (result as? ChapterResult.Content)?.content ?: return result
+        if ((content.images + content.pages).none { it.data != null }) return result
+        // A picture is also one of the chapter's pages: its bytes are put once.
+        val stored = HashSet<String>()
+        val take = { ref: ImageRef ->
+            val data = ref.data
+            if (data == null) ref else {
+                if (stored.add(ref.filename)) put(HELD + ref.filename, data)
+                ImageRef(ref.url, ref.filename)
+            }
         }
-        return ChapterResult.Content(result.content.copy(images = images))
+        val pages = content.pages.map(take)
+        return ChapterResult.Content(content.copy(images = content.images.map(take), pages = pages))
     }
 
     /** Bytes a source already handed over for `filename` (see `keep`), or that were downloaded early (`ImagePrefetch`). */

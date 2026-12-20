@@ -3,6 +3,7 @@ import ImageIO
 import XCTest
 import NpiaCore
 import NpiaImages
+import NpiaOutput
 @testable import NpiaPipeline
 
 private func makePNG(width: Int = 12, height: Int = 10) -> Data {
@@ -278,4 +279,69 @@ private final class ProgressLog: @unchecked Sendable {
     func leave() {
         lock.withLock { active -= 1 }
     }
+}
+
+/// A kpage chapter read by OCR: its pages are encoded for the Folder, ZIP and CBZ outputs, which get them
+/// under the list's name; the text outputs get the book without them.
+final class OcrPagesStageTests: XCTestCase {
+    private func url(_ name: String) -> URL { URL(string: "https://img.example.com/\(name)")! }
+
+    private func ocrChapter(_ png: Data) -> ChapterContent {
+        let pages = (1...3).map { ImageRef(url: url("p\($0)"), filename: "images/0001_0\($0).png", data: png) }
+        return ChapterContent(
+            ref: ChapterRef(id: "1", index: 1, title: "Subtitle"),
+            html: "<p>text</p><div><img src=\"images/0001_01.png\"/></div>", images: [pages[0]],
+            pages: pages, pagesTitle: "Episode 1")
+    }
+
+    func testThePagesAreEncodedAndTheFolderGetsTheirView() async throws {
+        let ready = ReadyChapters()
+        let stage = ImageStage(http: StubHTTP([:]), settings: AppSettings(), source: .kpage)
+        let output = try await stage.run([ocrChapter(makePNG())], onChapterReady: { chapter, images in
+            ready.append(chapter, images.count)
+        })
+        let (chapters, counts) = ready.snapshot
+        XCTAssertEqual(chapters.count, 1)
+        XCTAssertEqual(chapters[0].ref.title, "Episode 1")
+        XCTAssertEqual(chapters[0].html, "")
+        XCTAssertEqual(chapters[0].images.count, 3)
+        XCTAssertEqual(counts, [3])
+        // The chapter itself keeps its text, its picture and its pages.
+        let chapter = try XCTUnwrap(output.chapters.first)
+        XCTAssertEqual(chapter.ref.title, "Subtitle")
+        XCTAssertEqual(chapter.images.map(\.filename), ["images/0001_01.webp"])
+        XCTAssertEqual(chapter.pages.map(\.filename), (1...3).map { "images/0001_0\($0).webp" })
+        XCTAssertTrue(chapter.html.contains("images/0001_01.webp"))
+        XCTAssertEqual(output.images.count, 3)
+        XCTAssertEqual(output.failed, 0)
+    }
+
+    func testTheTextOutputsGetTheBookWithoutThePageImages() async throws {
+        let output = try await ImageStage(http: StubHTTP([:]), settings: AppSettings(), source: .kpage).run([ocrChapter(makePNG())])
+        let book = BookInfo(source: .kpage, id: "1", url: url("book"), title: "Novel")
+        let bundle = BookBundle(book: book, chapters: output.chapters, images: output.images, settings: AppSettings())
+        let text = DownloadPipeline.withoutPageImages(bundle)
+        XCTAssertEqual(Set(text.images.keys), ["images/0001_01.webp"])
+        // The Folder, ZIP and CBZ outputs keep every page.
+        XCTAssertEqual(bundle.images.count, 3)
+        // Without pages the bundle is as it was.
+        let plain = BookBundle(book: book, chapters: [ChapterContent(ref: ChapterRef(id: "2", index: 2, title: "Two"), html: "<p>x</p>")],
+                               settings: AppSettings())
+        XCTAssertEqual(DownloadPipeline.withoutPageImages(plain).chapters, plain.chapters)
+    }
+}
+
+private final class ReadyChapters: @unchecked Sendable {
+    private let lock = NSLock()
+    private var chapters: [ChapterContent] = []
+    private var counts: [Int] = []
+
+    func append(_ chapter: ChapterContent, _ count: Int) {
+        lock.withLock {
+            chapters.append(chapter)
+            counts.append(count)
+        }
+    }
+
+    var snapshot: ([ChapterContent], [Int]) { lock.withLock { (chapters, counts) } }
 }

@@ -36,22 +36,23 @@ public struct ImageStage: Sendable {
             return Output(chapters: chapters.map(Self.remoteOnly), images: [:], failed: 0)
         }
 
-        // One download per file name, in reading order.
+        // One download per file name, in reading order. A chapter read by OCR has its pages too (the
+        // Folder, ZIP and CBZ outputs): they come before its pictures.
         var unique: [ImageRef] = []
         var seen = Set<String>()
-        for ref in chapters.flatMap(\.images) where seen.insert(ref.filename).inserted {
+        for ref in chapters.flatMap({ $0.everyImage() }) where seen.insert(ref.filename).inserted {
             unique.append(ref)
         }
 
         var pageOf: [String: URL] = [:]
         for chapter in chapters {
-            for image in chapter.images where pageOf[image.filename] == nil { pageOf[image.filename] = chapter.ref.url }
+            for image in chapter.everyImage() where pageOf[image.filename] == nil { pageOf[image.filename] = chapter.ref.url }
         }
         // The desktop's label for each image's log lines: "[12] Image #3 [Chapter title]".
         var labelOf: [String: String] = [:]
         for chapter in chapters {
             let number = (chapter.ref.isNotice ? "N" : "") + String(chapter.ref.index)
-            for (position, image) in chapter.images.enumerated() where labelOf[image.filename] == nil {
+            for (position, image) in chapter.everyImage().enumerated() where labelOf[image.filename] == nil {
                 labelOf[image.filename] = "[\(number)] Image #\(position + 1) [\(chapter.ref.title)]"
             }
         }
@@ -65,7 +66,7 @@ public struct ImageStage: Sendable {
         var panelUses: [String: Int] = [:]
         if preserveChapterSources {
             for chapter in ordered {
-                for name in Set(chapter.images.map(\.filename)) { panelUses[name, default: 0] += 1 }
+                for name in Set(chapter.pageView().images.map(\.filename)) { panelUses[name, default: 0] += 1 }
             }
         }
         var nextChapter = 0
@@ -76,7 +77,8 @@ public struct ImageStage: Sendable {
         func publishReady() async throws {
             guard let onChapterReady else { return }
             while nextChapter < ordered.count {
-                var chapter = ordered[nextChapter]
+                // The Folder/ZIP view of the chapter: its page images under the list's name (a chapter read by OCR).
+                var chapter = ordered[nextChapter].pageView()
                 if chapter.images.contains(where: { unfinished.contains($0.filename) }) { break }
                 var names: [String] = []
                 var ready: [String: ProcessedImage] = [:]
@@ -238,13 +240,17 @@ public struct ImageStage: Sendable {
         if !local.isEmpty {
             chapter.html = ImageReferences.rewrite(chapter.html, renames: local)
         }
-        chapter.images = chapter.images.compactMap { ref in
-            guard processed[ref.filename] != nil else { return nil }
-            var ref = ref
-            ref.filename = renames[ref.filename] ?? ref.filename
-            ref.data = nil
-            return ref
+        let renamedRefs: ([ImageRef]) -> [ImageRef] = { refs in
+            refs.compactMap { ref in
+                guard processed[ref.filename] != nil else { return nil }
+                var ref = ref
+                ref.filename = renames[ref.filename] ?? ref.filename
+                ref.data = nil
+                return ref
+            }
         }
+        chapter.images = renamedRefs(chapter.images)
+        chapter.pages = renamedRefs(chapter.pages)
         return chapter
     }
 
@@ -263,6 +269,8 @@ public struct ImageStage: Sendable {
             }
         }
         chapter.images = []
+        // The pages stay for the Folder output's address list; their bytes are not needed.
+        for index in chapter.pages.indices { chapter.pages[index].data = nil }
         return chapter
     }
 }

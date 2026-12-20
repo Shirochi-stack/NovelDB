@@ -53,7 +53,7 @@ let package = Package(
         .testTarget(name: "NpiaUploadTests", dependencies: ["NpiaUpload", "NpiaCore", "ZIPFoundation"]),
         .testTarget(name: "NpiaWebEngineTests", dependencies: ["NpiaWebEngine", "NpiaCore", "NpiaSources"]),
         .testTarget(name: "NpiaImagesTests", dependencies: ["NpiaImages", "NpiaCore"]),
-        .testTarget(name: "NpiaPipelineTests", dependencies: ["NpiaPipeline", "NpiaImages", "NpiaCore"]),
+        .testTarget(name: "NpiaPipelineTests", dependencies: ["NpiaPipeline", "NpiaImages", "NpiaCore", "NpiaOutput"]),
         .testTarget(name: "NpiaUpdateTests", dependencies: ["NpiaUpdate"]),
     ]
 )

@@ -351,11 +351,23 @@ class DownloadPipeline(
         if (toSimplified) logger.log(LogLevel.INFO, "Converting to Simplified Chinese")
         val chapters = mutableListOf<ChapterContent>()
         val skipped = mutableListOf<Pair<ChapterRef, String>>()
+        // The page images of a chapter read by OCR are for the Folder, ZIP and CBZ outputs only.
+        val wantsPages = shared.formats.any { it == OutputFormat.FOLDER || it == OutputFormat.ZIP || it == OutputFormat.CBZ }
         for (result in results) {
             when (result) {
-                is ChapterResult.Content -> chapters += (if (stripImages == null) result.content
-                    else result.content.copy(html = stripImages.replace(result.content.html, ""), images = emptyList()))
-                    .let { if (toSimplified) it.copy(ref = simplified(it.ref), html = ChineseScript.toSimplified(it.html)) else it }
+                is ChapterResult.Content -> chapters += result.content.let { content ->
+                    if (stripImages != null) {
+                        content.copy(html = stripImages.replace(content.html, ""), images = emptyList(), pages = emptyList(), pagesTitle = null)
+                    } else if (content.pages.isNotEmpty() && !wantsPages) {
+                        content.pages.filter { page -> content.images.none { it.filename == page.filename } }
+                            .forEach { store.dropHeld(it.filename) }
+                        content.copy(pages = emptyList(), pagesTitle = null)
+                    } else content
+                }
+                    .let {
+                        if (toSimplified) it.copy(ref = simplified(it.ref), html = ChineseScript.toSimplified(it.html),
+                            pagesTitle = it.pagesTitle?.let(ChineseScript::toSimplified)) else it
+                    }
                 is ChapterResult.Refused -> skipped += result.ref to result.reason
                 is ChapterResult.Failed -> skipped += result.ref to result.message
             }
@@ -392,7 +404,7 @@ class DownloadPipeline(
         // The image step finishes after the chapters and can be far longer than them (an illustrated book
         // has several images a chapter). Say so in the log: without these lines the progress bar keeps
         // counting "Images n/total" after the last chapter line, with nothing to show what it counts.
-        val imageRefs = chapters.flatMap { it.images }
+        val imageRefs = chapters.flatMap { it.everyImage() }
         val imageFiles = imageRefs.distinctBy { it.filename }.size
         if (imageFiles > 0 && !settings.images.saveImageUrlsOnly) {
             val addresses = imageRefs.distinctBy { it.url }.size
@@ -400,7 +412,7 @@ class DownloadPipeline(
             logger.log(
                 LogLevel.INFO,
                 "Downloading $imageFiles image${if (imageFiles == 1) "" else "s"} from " +
-                    "${chapters.count { it.images.isNotEmpty() }} of ${chapters.size} chapters" +
+                    "${chapters.count { it.everyImage().isNotEmpty() }} of ${chapters.size} chapters" +
                     (if (addresses < imageFiles) " ($addresses different addresses)" else "") +
                     (if (early > 0) "; $early started while the chapters were read" else ""),
             )
@@ -456,11 +468,15 @@ class DownloadPipeline(
         }
 
         val bundle = BookBundle(book, chapters, imageOutput.images, cover, settings)
+        // The page images of a chapter read by OCR go to the Folder, ZIP and CBZ outputs only: the EPUB,
+        // PDF and HTML (which add every image they are given) get the book without them.
+        val textBundle = withoutPageImages(bundle)
         val baseName = Writers.baseName(book, shared) + if (stopped) "_partial" else ""
         val files = shared.formats.mapNotNull { format ->
             onPhase(JobPhase.Writing(format))
             logger.log(LogLevel.INFO, "Writing ${format.raw.uppercase()}")
             val writer = Writers.writer(format)
+            val formatBundle = if (format == OutputFormat.FOLDER || format == OutputFormat.ZIP || format == OutputFormat.CBZ) bundle else textBundle
             var file = try {
                 if (prepared != null && (format == OutputFormat.FOLDER || format == OutputFormat.ZIP)) {
                     if (format == OutputFormat.FOLDER &&
@@ -468,14 +484,14 @@ class DownloadPipeline(
                         prepared.pack()
                     }
                     prepared.publish(format, baseName)
-                } else writer.write(bundle, baseName, outputDirectory)
+                } else writer.write(formatBundle, baseName, outputDirectory)
             } catch (e: OutputSkipped) {
                 logger.log(LogLevel.WARNING, e.message.orEmpty())
                 return@mapNotNull null
             }
             val targetMb = settings.images.recompressTargetMb
             if (targetMb != null && targetMb > 0 && (format == OutputFormat.EPUB || format == OutputFormat.PDF)) {
-                file = shrink(file, bundle, writer, baseName, (targetMb * 1_048_576).toLong(), store)
+                file = shrink(file, formatBundle, writer, baseName, (targetMb * 1_048_576).toLong(), store)
             }
             logger.log(LogLevel.INFO, "Wrote ${file.name} (${sizeText(file)})")
             file
@@ -655,6 +671,18 @@ class DownloadPipeline(
 
     companion object {
         const val MAX_RETRY_PASSES = 3
+
+        /**
+         * The book for the outputs that write text (EPUB, TXT, PDF, HTML): without the page images of
+         * the chapters read by OCR, which only the Folder, ZIP and CBZ outputs write. The bundle itself
+         * when no chapter has pages.
+         */
+        internal fun withoutPageImages(bundle: BookBundle): BookBundle {
+            val pageOnly = bundle.chapters.flatMap { it.pages }.map { it.filename }.toSet() -
+                bundle.chapters.flatMap { it.images }.map { it.filename }.toSet()
+            if (pageOnly.isEmpty()) return bundle
+            return BookBundle(bundle.book, bundle.chapters, ExcludingImages(bundle.images, pageOnly), bundle.cover, bundle.settings)
+        }
 
         /** Applies the chapter range and paid filter. */
         fun select(chapters: List<ChapterRef>, shared: SharedSettings): List<ChapterRef> {
