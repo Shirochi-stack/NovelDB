@@ -87,8 +87,8 @@ def warn_webtoons_emulator(parent, context) -> bool:
 
 def available(tool: str) -> tuple[bool, str]:
     """(enabled, reason when not) for a tool in this build and OS."""
-    if tool == "enter_browser" and not features.has_playwright():
-        return False, "Enter Browser needs the Full build (bundled browser)."
+    if tool == "enter_browser" and not features.has_browser():
+        return False, "Enter Browser needs the Full or Lite app (a built-in browser)."
     if "_android_" in tool and sys.platform != "win32":
         return False, "The emulator tools are Windows only."
     return True, ""

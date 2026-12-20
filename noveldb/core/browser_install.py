@@ -213,8 +213,17 @@ def install_chromium(log=None, force: bool = False) -> Path:
 
 # -- what Playwright launches -------------------------------------------------------------------
 
+def _webengine_only() -> bool:
+    """No Playwright: the hidden browser is QtWebEngine, which takes no browser program."""
+    from noveldb import features
+
+    return not features.has_playwright()
+
+
 def launch_options(log=None, allow_download: bool = True) -> dict:
     """Keyword arguments for `chromium.launch(...)` / `launch_persistent_context(...)`."""
+    if _webengine_only():
+        return {}
     name, path = installed_browser()
     if path:
         return {"executable_path": path}
@@ -225,6 +234,8 @@ def launch_options(log=None, allow_download: bool = True) -> dict:
 
 def installed_options() -> dict:
     """Options for the custom program, Chrome or Edge; raises when none is installed."""
+    if _webengine_only():
+        return {}
     _name, path = installed_browser()
     if not path:
         raise RuntimeError("No installed Chrome or Edge was found.")
@@ -233,6 +244,8 @@ def installed_options() -> dict:
 
 def downloaded_options(log=None) -> dict:
     """Options for Playwright's own Chromium, downloading it first if needed (fallback launches)."""
+    if _webengine_only():
+        return {}
     install_chromium(log)
     return {"channel": "chromium"}
 

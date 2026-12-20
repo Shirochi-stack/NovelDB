@@ -83,8 +83,9 @@ from noveldb.core.settings.model import (
     engine_label,
 )
 
-# Lite and TurboLite builds ship without Playwright. HTTP-based sources still work there; a
-# source that needs a browser raises BrowserUnavailableError when it tries to start one.
+# Lite and TurboLite builds ship without Playwright. HTTP-based sources still work there; a source
+# that needs a browser runs on QtWebEngine in the Lite app (noveldb/qt/webengine_browser.py), and
+# raises BrowserUnavailableError where there is no QtWebEngine either (TurboLite, the command line).
 try:
     if os.environ.get("NOVELDB_DISABLE_PLAYWRIGHT", "").strip().lower() in {"1", "true", "yes"}:
         raise ImportError("Playwright disabled by NOVELDB_DISABLE_PLAYWRIGHT")
@@ -99,19 +100,24 @@ except ImportError:
     PLAYWRIGHT_AVAILABLE = False
     _sync_playwright = None
     Page = Browser = object
-
-    class PlaywrightTimeoutError(Exception):
-        """Stand-in so `except PlaywrightTimeoutError` clauses work without Playwright."""
+    # Raised by the QtWebEngine browser too, so `except PlaywrightTimeoutError` clauses work.
+    from noveldb.core.external.browser_errors import TimeoutError as PlaywrightTimeoutError
 
 
 class BrowserUnavailableError(RuntimeError):
-    """A source needs a browser, but this build of NovelDB has no Playwright."""
+    """A source needs a browser, but this build of NovelDB has neither Playwright nor QtWebEngine."""
 
 
 def sync_playwright():
     if _sync_playwright is None:
+        try:
+            from noveldb.qt import webengine_browser
+        except ImportError:
+            webengine_browser = None
+        if webengine_browser is not None and webengine_browser.available():
+            return webengine_browser.sync_playwright()
         raise BrowserUnavailableError(
-            "This source needs a browser, which only the Full build of NovelDB includes."
+            "This source needs a browser, which the Full and Lite apps include."
         )
     return _sync_playwright()
 
@@ -5368,11 +5374,13 @@ class ExternalScraper(SiteEnginesMixin):
             return
         text = msg.text
         lowered = text.lower()
-        # The reader prints invisible styled console probes; they contain no
-        # diagnostic information and recur on otherwise successful chapters.
-        reader_page = getattr(msg, 'page', None)
-        if ((book.get('_bkr') or (reader_page and self._is_bkr(reader_page.url)))
-                and re.fullmatch(r'%c%[do] font-size:0;color:transparent (?:NaN|\{\})', text.strip())):
+        # Invisible styled console probes (anti-devtools checks on many sites, the bkr reader's
+        # too): no diagnostic information, and they recur on otherwise successful chapters.
+        if re.fullmatch(r'%c%[do] font-size:0;color:transparent (?:NaN|\{\})', text.strip()):
+            return
+        # Chrome refusing scripts in a sandboxed frame (ad slots, bot probes on Cloudflare-fronted
+        # sites): the browser doing its job, dozens per page, never the scraper's failure.
+        if 'because the document\'s frame is sandboxed' in lowered and 'blocked script execution' in lowered:
             return
         # Rbooks emits these two known browser/analytics messages on every
         # otherwise-successful product page. They do not affect scraping and
@@ -23754,7 +23762,7 @@ async (items) => {
                             raise
                         self.log(
                             "The novel-downloader and WebToEpub engines need "
-                            "the Full build's browser."
+                            "a browser (the Full or Lite app)."
                         )
                         page = "failed"
                 if page != "open":
@@ -24253,7 +24261,25 @@ async (items) => {
                 if book['total'] and len(rows) >= book['total']:
                     break
                 label = page.evaluate(self._BKR_MORE, stalled)
-                if not label:
+                if not label and book['total']:
+                    # The list renders in chunks of 100 and its "more episodes" button mounts after the
+                    # first chunk: wait for either rather than read a partial list (which used to be
+                    # discarded and the whole page loaded again).
+                    for _ in range(40):
+                        if self._stop_requested:
+                            return None
+                        page.wait_for_timeout(250)
+                        book = page.evaluate(self._BKR_TOC)
+                        if any(ch['url'] not in rows for ch in book['chapters']):
+                            break
+                        label = page.evaluate(self._BKR_MORE, stalled)
+                        if label:
+                            break
+                    if not label:
+                        if any(ch['url'] not in rows for ch in book['chapters']):
+                            continue
+                        break
+                elif not label:
                     break
                 for _ in range(40):
                     if self._stop_requested:

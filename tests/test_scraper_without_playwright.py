@@ -40,7 +40,8 @@ def _run(env_extra=None):
 def test_scraper_imports_and_explains_when_playwright_is_missing():
     result = _run()
     assert result["available"] is False
-    assert "Full build" in result["error"]
+    # No QApplication here (as on the command line or in TurboLite): no QtWebEngine fallback either.
+    assert "Full and Lite apps" in result["error"]
     assert result["timeout_class"] is True
     assert result["scraper"] == "ExternalScraper"
 

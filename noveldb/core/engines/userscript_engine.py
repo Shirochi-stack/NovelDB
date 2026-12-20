@@ -119,7 +119,7 @@ class Engine:
 
     def parse_chapter(self, chapter: dict, book: dict) -> Optional[dict]:
         if self.browse is None:
-            raise ValueError("a userscript engine needs the app's browser (the Full build)")
+            raise ValueError("a userscript engine needs the app's browser (the Full or Lite app)")
         url = chapter.get("url") or ""
         self.log(f"  {self.label}: reading {url} in the hidden browser with the script running…")
         result = self.browse(url, self.source, self.meta) or {}

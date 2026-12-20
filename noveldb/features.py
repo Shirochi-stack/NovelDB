@@ -46,6 +46,11 @@ def has_playwright() -> bool:
     return _installed("playwright")
 
 
+def has_browser() -> bool:
+    """Sources that need a browser can run: Playwright (Full), or QtWebEngine in the app (Lite)."""
+    return has_playwright() or has_webengine()
+
+
 def has_ocr() -> bool:
     """kpage novel pages can be read with OCR (Full builds: RapidOCR's runtime runs the models)."""
     return has_playwright() and _installed("rapidocr_onnxruntime")

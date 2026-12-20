@@ -806,6 +806,25 @@ def _reading_order(chapters: List[dict]) -> List[dict]:
     return [c for _n, c in sorted(zip(numbers, chapters), key=lambda pair: pair[0])]
 
 
+def _starts_mid_book(chapters: List[dict]) -> bool:
+    """The list, in reading order, begins well into the book (第416章 ...): a "Latest chapters" box,
+    not the book's chapter list."""
+    ordered = _reading_order(chapters)
+    if not ordered:
+        return False
+    first = _number(ordered[0]["name"], "")
+    return first is not None and first >= 3
+
+
+def _has_gap(chapters: List[dict]) -> bool:
+    """The numbered chapters skip a stretch (1-30, then 401-421): the list is folded, with the rest
+    behind "Show all" or loaded as you scroll."""
+    numbers = sorted(n for n in (_number(c["name"], "") for c in chapters) if n is not None)
+    if len(numbers) < max(4, len(chapters) * 0.8):
+        return False
+    return any(later - earlier > 5 for earlier, later in zip(numbers, numbers[1:]))
+
+
 def _links(soup, base: str) -> List[Tuple[str, str, object]]:
     site = site_of(urlsplit(base).hostname or "")
     out = []
@@ -1189,7 +1208,7 @@ def chapter_pages(soup, base: str) -> List[str]:
 # sets window.__noveldbScrolled when done. Shared by the downloader's browser and the Catalog's.
 SCROLL_TO_END = r"""(function () {
   if (window.__noveldbScrolling) return; window.__noveldbScrolling = true; window.__noveldbScrolled = false;
-  var words = /^(load|show|view|see)\s+(more|all)|more chapters|all chapters|show all|view all|더보기|더 보기|加载更多|查看更多|全部章节|もっと見る/i;
+  var words = /^(load|show|view|see)\s+(more|all)|more chapters|all chapters|show all|view all|더보기|더 보기|加[载載]更多|載入更多|查看更多|全部章[节節]|展[开開]全部|更多章[节節]|もっと見る/i;
   var rounds = 0, still = 0, last = 0;
   function step() {
     rounds++;
@@ -1206,7 +1225,8 @@ SCROLL_TO_END = r"""(function () {
   step();
 })();"""
 _ALL_CHAPTERS = re.compile(r"^\s*(view|see|show|read)?\s*(all|full|complete)\s*(chapters?|episodes?|list|chapter list|toc)\b|"
-                           r"^\s*(chapter list|table of contents|contents|toc|index)\s*$|全部章节|章节目录|目录|전체\s*(목록|회차)|"
+                           r"^\s*(chapter list|table of contents|contents|toc|index)\s*$|"
+                           r"全部章[节節]|章[节節]目[录錄]|完整目[录錄]|目[录錄]|章[节節]列表|查看(全部|完整)章[节節]|전체\s*(목록|회차)|"
                            r"目次|すべての話|^\s*(oldest|ascending|sort by oldest|from the beginning)\s*$", re.I)
 
 
@@ -1951,8 +1971,9 @@ class GenericEngine:
         meta = extract_metadata(html, final, soup)
         warnings = []
         expected = int(re.sub(r"\D", "", str(meta.get("chapters") or "")) or 0)
-        if chapters and expected and len(chapters) < expected * 0.8:
-            # The page shows only some of the chapters: its "All chapters" page, if it links one.
+        if chapters and (expected and len(chapters) < expected * 0.8 or _starts_mid_book(chapters)):
+            # The page shows only some of the chapters (often a "Latest chapters" box, newest first):
+            # its "All chapters" page, if it links one.
             for link in full_list_links(soup, final):
                 try:
                     full_html, full_final = self._page(link, referer=final)
@@ -2025,7 +2046,8 @@ class GenericEngine:
         if listed:
             chapters = listed  # both tabs, in reading order (the address groups split them)
             meta.update({k: v for k, v in dm5_metadata(soup).items() if v})
-        if not sold and self.render is not None and (len(chapters) < 2 or (expected and len(chapters) < expected * 0.8)):
+        if not sold and self.render is not None and (len(chapters) < 2 or (expected and len(chapters) < expected * 0.8)
+                                                      or _has_gap(chapters)):
             # A list that loads as you scroll, or behind "Load more": the browser, scrolled to the end.
             try:
                 rendered = self.render(final, scroll=True)

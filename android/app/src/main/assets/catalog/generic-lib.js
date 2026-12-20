@@ -1084,6 +1084,22 @@ function chapterNumber(text, url) {
     return numbers ? parseFloat(numbers[0]) : null;
 }
 
+/** The list, in reading order, begins well into the book (a "Latest chapters" box). */
+function startsMidBook(chapters) {
+    let ordered = readingOrder(chapters);
+    let first = ordered.length ? chapterNumber(ordered[0].name, "") : null;
+    return first !== null && first >= 3;
+}
+
+/** The numbered chapters skip a stretch (1-30, then 401-421): a list folded behind "Show all". */
+function hasGap(chapters) {
+    let numbers = chapters.map(c => chapterNumber(c.name, "")).filter(n => n !== null).sort((a, b) => a - b);
+    if (numbers.length < Math.max(4, chapters.length * 0.8)) {
+        return false;
+    }
+    return numbers.some((n, i) => i > 0 && n - numbers[i - 1] > 5);
+}
+
 function bare(name) {
     return /^\s*((chapter|chap|ch|episode|ep)\.?\s*)?\d+(\.\d+)?\s*$/i.test(name || "");
 }
@@ -1338,7 +1354,8 @@ function numberedPages(pages) {
 
 const ALL_CHAPTERS = new RegExp(
     "^\\s*(view|see|show|read)?\\s*(all|full|complete)\\s*(chapters?|episodes?|list|chapter list|toc)\\b|" +
-    "^\\s*(chapter list|table of contents|contents|toc|index)\\s*$|全部章节|章节目录|目录|전체\\s*(목록|회차)|" +
+    "^\\s*(chapter list|table of contents|contents|toc|index)\\s*$|" +
+    "全部章[节節]|章[节節]目[录錄]|完整目[录錄]|目[录錄]|章[节節]列表|查看(全部|完整)章[节節]|전체\\s*(목록|회차)|" +
     "目次|すべての話|^\\s*(oldest|ascending|sort by oldest|from the beginning)\\s*$", "i");
 
 function fullListLinks(doc, base) {
@@ -1402,7 +1419,7 @@ function parentAddresses(url) {
 /** Scrolls the live page to its end and clicks "Load more" until it stops growing (lists that load as you scroll). */
 function scrollToEnd() {
     return new Promise(resolve => {
-        let words = /^(load|show|view|see)\s+(more|all)|more chapters|all chapters|show all|view all|더보기|더 보기|加载更多|查看更多|全部章节|もっと見る/i;
+        let words = /^(load|show|view|see)\s+(more|all)|more chapters|all chapters|show all|view all|더보기|더 보기|加[载載]更多|載入更多|查看更多|全部章[节節]|展[开開]全部|更多章[节節]|もっと見る/i;
         let rounds = 0, still = 0, last = 0;
         function step() {
             rounds++;
@@ -1653,7 +1670,8 @@ async function book(url, onChapters, active = () => true) {
     let info = metadata(doc, final);
     let warnings = [];
     let expected = parseInt(String(info.chapters || "").replace(/\D/g, ""), 10) || 0;
-    if (chapters.length && expected && chapters.length < expected * 0.8) {
+    if (chapters.length && (expected && chapters.length < expected * 0.8 || startsMidBook(chapters))) {
+        // Only some chapters (often a newest-first "Latest chapters" box): the "All chapters" page.
         for (let link of fullListLinks(doc, final)) {
             let read;
             try {
@@ -1745,7 +1763,7 @@ async function book(url, onChapters, active = () => true) {
             }
         }
     }
-    if (doc === document && (chapters.length < 2 || (expected && chapters.length < expected * 0.8))) {
+    if (doc === document && (chapters.length < 2 || (expected && chapters.length < expected * 0.8) || hasGap(chapters))) {
         // A list that loads as you scroll, or behind "Load more".
         await scrollToEnd();
         let found = findChapters(document, location.href);
