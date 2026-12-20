@@ -20,8 +20,7 @@ final class OcrPagesOutputTests: XCTestCase {
 
     private func bundle() -> BookBundle {
         var settings = AppSettings()
-        settings.images.webtoonExport = false
-        settings.images.compressAfterStitch = false
+        settings.images.webtoonExport = false  // so no stitching and no compressing after it
         var images: [String: Data] = [:]
         for number in 1...4 {
             images[String(format: "images/0001_%02d.png", number)] = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, UInt8(number)])
