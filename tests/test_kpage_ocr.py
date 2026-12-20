@@ -247,6 +247,14 @@ def test_title_cards_from_real_episodes_are_found():
     assert k.title_card(["사상 최강의 드르이드 (3)", "본문"], druid, []) == 1
     # OCR dropped the opening bracket.
     assert k.title_card(["사상 최강의 드루이드 3)", "본문"], druid, []) == 1
+    # A long title set over two lines, the episode on the third (55032207).
+    rogue = "빙의한 망나니가 알고 보니 무림 흑막"
+    card = ["빙의한 망나니가", "알고 보니 무림 흑막", "2화", "이건 또 뭔 소리래?"]
+    assert k.title_card(card, rogue, ["빙의한 망나니가 알고 보니 무림 흑막 2화"]) == 3
+    assert k.title_card(card, rogue, ["2화"]) == 3
+    assert k.title_card(card, rogue, []) == 3
+    # Only the novel's first line, then prose: nothing goes.
+    assert k.title_card(["빙의한 망나니가", "어디야?", "본문"], rogue, []) == 0
 
 
 def test_episode_markers():

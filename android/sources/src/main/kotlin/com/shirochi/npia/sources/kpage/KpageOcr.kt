@@ -304,23 +304,29 @@ internal object KpageOcr {
     }
 
     /**
-     * How many of a chapter's first lines are the title card each episode starts with (0 to 3):
+     * How many of a chapter's first lines are the title card each episode starts with (0 to 4):
      * the novel's title, numbered on the same line ("나 빼고 다 뉴비 002화") or on a line of its
-     * own ("SSS급 뽑기 플레이어" / "- 1권 5화"), or a bare number ("002"). Up to three lines are
-     * looked at: the card runs from a line naming the novel to the last of them that is an episode
-     * marker. A title with no marker after it stays, as does the author's chapter name under the card.
+     * own ("SSS급 뽑기 플레이어" / "- 1권 5화"), or a bare number ("002"). A long title may be set
+     * over two or three lines ("빙의한 망나니가" / "알고 보니 무림 흑막" / "2화"). Up to four lines
+     * are looked at: the card runs from the line(s) naming the novel to the last of the next two that
+     * is an episode marker. A title with no marker after it stays, as does the author's chapter name
+     * under the card.
      */
     fun titleCard(paragraphs: List<String>, novelTitle: String, chapterTitles: List<String>): Int {
-        val head = paragraphs.take(3)
+        val head = paragraphs.take(4)
         if (head.isEmpty()) return 0
-        val first = head[0]
-        if (isNumberLine(first)) return 1
+        if (isNumberLine(head[0])) return 1
         val chapters = chapterTitles.filter { it.isNotBlank() }
-        val numbered = chapters.any { isTitle(first, it) } ||
-            titleWithNumber(first, (listOf(novelTitle) + chapters).filter { it.isNotBlank() })
-        if (!numbered && !(novelTitle.isNotBlank() && isTitle(first, novelTitle))) return 0
-        var last = if (numbered) 0 else -1
-        for (index in 1..2) if (index < head.size && isNumberLine(head[index])) last = index
-        return last + 1
+        val named = (listOf(novelTitle) + chapters).filter { it.isNotBlank() }
+        for (size in 1..3) {
+            if (size > head.size) break
+            val first = head.take(size).joinToString(" ")
+            val numbered = chapters.any { isTitle(first, it) } || titleWithNumber(first, named)
+            if (!numbered && !(novelTitle.isNotBlank() && isTitle(first, novelTitle))) continue
+            var last = if (numbered) size - 1 else -1
+            for (index in size..size + 1) if (index < head.size && isNumberLine(head[index])) last = index
+            return last + 1
+        }
+        return 0
     }
 }

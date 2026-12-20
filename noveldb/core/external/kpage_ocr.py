@@ -239,7 +239,7 @@ def join_pages(pages: list[PageText]) -> list[str]:
     return out
 
 
-LAYOUT = 3  # raised when OCR chapters are laid out differently: cached ones are read again
+LAYOUT = 4  # raised when OCR chapters are laid out differently: cached ones are read again
 
 
 def read_stamp(model: str, custom_id: str = "", title_card: bool = True) -> str:
@@ -297,31 +297,39 @@ def _title_with_number(text: str, titles: list[str]) -> bool:
 
 
 def title_card(paragraphs: list[str], novel_title: str, chapter_titles=()) -> int:
-    """How many of a chapter's first lines are the title card each episode starts with (0 to 3).
+    """How many of a chapter's first lines are the title card each episode starts with (0 to 4).
 
     Authors open every episode with the novel's title, numbered on the same line ("나 빼고 다 뉴비
     002화", "사상 최강의 드루이드 (3)") or on a line of its own ("SSS급 뽑기 플레이어" / "- 1권
-    5화"), or with a bare number ("002"). The chapter already has its title, so these go. Up to the
-    first three lines are looked at: the card runs from a line naming the novel to the last of them
-    that is an episode marker. A novel title with no marker after it is kept, and so is the
+    5화"), or with a bare number ("002"). A long title may be set over two or three lines
+    ("빙의한 망나니가" / "알고 보니 무림 흑막" / "2화"). The chapter already has its title, so these
+    go. Up to the first four lines are looked at: the card runs from the line(s) naming the novel to
+    the last of the next two that is an episode marker. A novel title with no marker after it is kept, and so is the
     author's own chapter name under the card ("1. 마나소드 오프라인!").
     """
-    head = [text for text in paragraphs[:3]]
+    head = [text for text in paragraphs[:4]]
     if not head:
         return 0
-    first = head[0]
-    if is_number_line(first):
+    if is_number_line(head[0]):
         return 1
     chapter_titles = [title for title in chapter_titles if title]
-    numbered = any(is_title(first, title) for title in chapter_titles) or \
-        _title_with_number(first, [novel_title, *chapter_titles] if novel_title else chapter_titles)
-    if not numbered and not (novel_title and is_title(first, novel_title)):
-        return 0
-    last = 0 if numbered else -1
-    for index in (1, 2):
-        if index < len(head) and is_number_line(head[index]):
-            last = index
-    return last + 1
+    named_titles = [novel_title, *chapter_titles] if novel_title else chapter_titles
+    # A long title is often set over two or three lines ("빙의한 망나니가" / "알고 보니 무림 흑막"
+    # / "2화"): the card's name is the first one, two or three lines read together.
+    for size in (1, 2, 3):
+        if size > len(head):
+            break
+        first = " ".join(head[:size])
+        numbered = any(is_title(first, title) for title in chapter_titles) or \
+            _title_with_number(first, named_titles)
+        if not numbered and not (novel_title and is_title(first, novel_title)):
+            continue
+        last = size - 1 if numbered else -1
+        for index in (size, size + 1):
+            if index < len(head) and is_number_line(head[index]):
+                last = index
+        return last + 1
+    return 0
 
 
 def paragraphs(lines: list[Line]) -> list[str]:

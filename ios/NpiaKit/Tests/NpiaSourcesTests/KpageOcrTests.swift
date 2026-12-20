@@ -27,6 +27,13 @@ final class KpageOcrTests: XCTestCase {
         XCTAssertEqual(1, KpageOcr.titleCard(["사상 최강의 드르이드 (3)", "본문"], novelTitle: druid, chapterTitles: []))
         // OCR dropped the opening bracket.
         XCTAssertEqual(1, KpageOcr.titleCard(["사상 최강의 드루이드 3)", "본문"], novelTitle: druid, chapterTitles: []))
+        // A long title set over two lines, the episode on the third.
+        let rogue = "빙의한 망나니가 알고 보니 무림 흑막"
+        let card = ["빙의한 망나니가", "알고 보니 무림 흑막", "2화", "이건 또 뭔 소리래?"]
+        XCTAssertEqual(3, KpageOcr.titleCard(card, novelTitle: rogue, chapterTitles: ["빙의한 망나니가 알고 보니 무림 흑막 2화"]))
+        XCTAssertEqual(3, KpageOcr.titleCard(card, novelTitle: rogue, chapterTitles: ["2화"]))
+        XCTAssertEqual(3, KpageOcr.titleCard(card, novelTitle: rogue, chapterTitles: []))
+        XCTAssertEqual(0, KpageOcr.titleCard(["빙의한 망나니가", "어디야?", "본문"], novelTitle: rogue, chapterTitles: []))
     }
 
     func testEpisodeMarkers() {

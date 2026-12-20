@@ -26,6 +26,13 @@ class KpageOcrTests {
         assertEquals(1, KpageOcr.titleCard(listOf("사상 최강의 드르이드 (3)", "본문"), druid, emptyList()))
         // OCR dropped the opening bracket.
         assertEquals(1, KpageOcr.titleCard(listOf("사상 최강의 드루이드 3)", "본문"), druid, emptyList()))
+        // A long title set over two lines, the episode on the third.
+        val rogue = "빙의한 망나니가 알고 보니 무림 흑막"
+        val card = listOf("빙의한 망나니가", "알고 보니 무림 흑막", "2화", "이건 또 뭔 소리래?")
+        assertEquals(3, KpageOcr.titleCard(card, rogue, listOf("빙의한 망나니가 알고 보니 무림 흑막 2화")))
+        assertEquals(3, KpageOcr.titleCard(card, rogue, listOf("2화")))
+        assertEquals(3, KpageOcr.titleCard(card, rogue, emptyList()))
+        assertEquals(0, KpageOcr.titleCard(listOf("빙의한 망나니가", "어디야?", "본문"), rogue, emptyList()))
     }
 
     @Test
