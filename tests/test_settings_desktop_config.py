@@ -22,7 +22,7 @@ LEGACY_KPAGE = "".join(map(chr, (0x6B, 0x61, 0x6B, 0x61, 0x6F)))
 def test_defaults_are_the_desktop_ones():
     s = AppSettings()
     assert s.shared.threads == 4
-    assert (s.shared.interval_min, s.shared.interval_max) == (2.0, 5.0)
+    assert (s.shared.interval_min, s.shared.interval_max) == (3.0, 7.0)
     assert s.shared.max_retries == 5
     assert s.shared.formats == ("epub",)
     assert s.images.quality == 50
@@ -140,7 +140,7 @@ def test_legacy_migrations():
     })
     assert s.overrides == {}
     assert s.effective(NPIA).threads == 4
-    assert s.effective(NPIA).interval_range == (2.0, 5.0)
+    assert s.effective(NPIA).interval_range == (3.0, 7.0)
     assert s.shared.max_retries == 5
     assert s.npia.scrape_max_queries == dc.DEFAULT_SEARCH_QUERY_COUNT
     assert s.ui.gui_scale_factor == 3.0
@@ -239,7 +239,7 @@ def test_new_install_has_no_overrides_and_mobile_defaults(tmp_path):
     settings = store.load()
     assert settings.overrides == {}
     assert settings.effective("npia").threads == settings.shared.threads == 4
-    assert settings.effective("npia").interval_range == (2.0, 5.0)
+    assert settings.effective("npia").interval_range == (3.0, 7.0)
 
 
 def test_store_keeps_its_file_when_the_environment_changes(tmp_path, monkeypatch):

@@ -45,8 +45,8 @@ const val DEFAULT_TIMEOUT_SECONDS = 60
 @Serializable
 data class SharedSettings(
     val threads: Int = 4,
-    val intervalMin: Double = 2.0,
-    val intervalMax: Double = 5.0,
+    val intervalMin: Double = 3.0,
+    val intervalMax: Double = 7.0,
     val maxRetries: Int = 10,
     /** How long a request waits for the server, at least (sources that need longer keep their own); 10-600 s. */
     val requestTimeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,

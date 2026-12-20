@@ -121,8 +121,8 @@ class SharedSettings:
     """Settings both desktop downloaders had, under one name."""
 
     threads: int = 4
-    interval_min: float = 2.0
-    interval_max: float = 5.0
+    interval_min: float = 3.0
+    interval_max: float = 7.0
     max_retries: int = 5
     # Minimum waits in whole seconds (10-600): for a server's answer, and for a page to load or
     # show its content. A source with a longer fixed wait of its own keeps it (noveldb.core.net_timeouts).

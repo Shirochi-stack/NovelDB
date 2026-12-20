@@ -21,8 +21,8 @@ public enum NamingMode: String, Codable, CaseIterable, Sendable {
 /// `AppSettings.overrides`.
 public struct SharedSettings: Codable, Sendable, Equatable {
     public var threads = 4
-    public var intervalMin = 2.0
-    public var intervalMax = 5.0
+    public var intervalMin = 3.0
+    public var intervalMax = 7.0
     public var maxRetries = 10
     /// How long a request waits for the server, at least (sources that need longer keep their own); 10...600 s.
     public var requestTimeoutSeconds = SharedSettings.defaultTimeoutSeconds
