@@ -84,7 +84,8 @@ class JobDispatcher:
             events.log(widened)
         output_dir = output_dir or job.output_dir or None
         if job.engine == NPIA_NATIVE:
-            return self._npia_job(job.input, settings, self._auth, events, self._prompts, token, output_dir).run()
+            return self._npia_job(job.input, settings, self._auth, events, self._prompts, token, output_dir,
+                                  browser=self._browser).run()
         external = self._external_job(job.input, settings, job.source, events, token, output_dir)
         # An Enter Browser window left open keeps the browser worker (and the profile) busy, so a
         # download would wait for it for ever. Close it: its sign-in is saved as it closes.

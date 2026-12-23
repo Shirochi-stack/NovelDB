@@ -21,6 +21,7 @@ from datetime import datetime
 
 from downloader_core import (
     AccessBlockedError,
+    RateLimitedError,
     DownloaderCore,
     InvalidChapterPayloadError,
     validate_chapter_payload,
@@ -955,7 +956,20 @@ table, th, td {
         def download_chapter(idx):
             if chapter_timing:
                 chapter_starts[idx] = time.perf_counter()
-            return self.downloader.download_chapter_content(selected_total[idx]['id'], max_retries)
+            blocked = None
+            try:
+                content = self.downloader.download_chapter_content(selected_total[idx]['id'], max_retries)
+            except RateLimitedError:
+                raise  # asking again in a browser would only prolong the limit
+            except AccessBlockedError as exc:
+                content, blocked = None, exc
+            if not content:
+                # The queue job can open the chapter in the browser; the older window cannot.
+                read_in_browser = getattr(self, '_read_in_browser', None)
+                content = read_in_browser(selected_total[idx], novel_id) if read_in_browser else None
+            if not content and blocked is not None:
+                raise blocked
+            return content
 
         # Process cached chapters first
         uncached_indices = []

@@ -349,6 +349,64 @@ class NpiaAdapterTest {
         }
     }
 
+    /** A viewer page whose own viewer_data response is `body` (none when null). */
+    private class ViewerPage(private val body: String?) : com.shirochi.npia.core.WebPageDriving {
+        var url = ""
+        var closed = false
+        override suspend fun load(url: String, until: com.shirochi.npia.core.WebLoadState, timeoutSeconds: Long) {
+            this.url = url
+            if (body == null) throw com.shirochi.npia.core.WebEngineException("no page")
+        }
+        override suspend fun evaluateJson(functionBody: String): String {
+            val id = url.substringAfterLast('/')
+            return "[" + JsonObject(
+                mapOf(
+                    "url" to JsonPrimitive("https://$HOST/proc/viewer_data/$id"),
+                    "status" to JsonPrimitive(200), "body" to JsonPrimitive(body),
+                ),
+            ) + "]"
+        }
+        override suspend fun addInitScript(source: String) {}
+        override suspend fun currentUrl(): String? = url
+        override suspend fun html(): String = ""
+        override suspend fun close() { closed = true }
+    }
+
+    private class ViewerWeb(private val body: String?) : com.shirochi.npia.core.WebEngineProviding {
+        val pages = mutableListOf<ViewerPage>()
+        override suspend fun newPage(profile: String) = ViewerPage(body).also { pages += it }
+        override suspend fun presentLogin(url: String, profile: String, userAgentSuffix: String?) {}
+    }
+
+    @Test
+    fun browserFallbackReadsWhatTheRequestCannot() = runTest {
+        val book = BookInfo(SourceId.NPIA, "b", "https://$HOST/novel/1", "B")
+        fun ref(id: Int) = ChapterRef("$id", id, "C$id")
+        fun web(body: String?) = ViewerWeb(body)
+        fun ctx(web: ViewerWeb, status: Int, enabled: Boolean = true) = SourceContext(
+            RoutingHttp { _, _ -> status to "" }, web, InMemorySecretStore(),
+            AppSettings(shared = SharedSettings(maxRetries = 1), npia = NpiaSettings(useBrowserFallback = enabled)),
+        )
+
+        val good = web(Fixture.viewer("from the page"))
+        val read = NpiaAdapter(RecordingJar()) { 0.0 }.parseChapter(ref(7), book, ctx(good, 500)) as ChapterResult.Content
+        assertEquals("<p>from the page</p>", read.content.html)
+        assertEquals("https://$HOST/viewer/7", good.pages.single().url)
+        assertTrue(good.pages.single().closed)
+
+        val off = web(Fixture.viewer("x"))
+        assertTrue(NpiaAdapter(RecordingJar()) { 0.0 }.parseChapter(ref(7), book, ctx(off, 500, enabled = false)) is ChapterResult.Failed)
+        val limited = web(Fixture.viewer("x"))
+        assertTrue(NpiaAdapter(RecordingJar()) { 0.0 }.parseChapter(ref(7), book, ctx(limited, 429)) is ChapterResult.Failed)
+        assertTrue(off.pages.isEmpty() && limited.pages.isEmpty())
+
+        // After three misses in a row the web view is left alone for the book.
+        val broken = web(null)
+        val adapter = NpiaAdapter(RecordingJar()) { 0.0 }
+        for (id in 1..5) assertTrue(adapter.parseChapter(ref(id), book, ctx(broken, 500)) is ChapterResult.Failed)
+        assertEquals(3, broken.pages.size)
+    }
+
     @Test
     fun parseChapterResults() = runTest {
         val http = RoutingHttp { request, count ->

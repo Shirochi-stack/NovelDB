@@ -4,8 +4,8 @@ import NpiaCore
 /// npia over plain HTTP, ported from `downloader_core.py` (`fetch_metadata`,
 /// `fetch_chapter_list`, `download_chapter_content`, `fetch_notice_ids`) and `npia_auth.py`.
 ///
-/// TODO(Phase 5): `settings.npia.useBrowserFallback` (the desktop viewer-page fallback for
-/// chapters the HTTP payload cannot deliver) needs the web engine and device testing.
+/// With `settings.npia.useBrowserFallback`, a chapter the HTTP payload cannot deliver is read from
+/// its viewer page in a web view (`NpiaBrowserFallback`).
 public struct NpiaAdapter: SourceAdapter {
     public static let id: SourceID = .npia
     public static let tier: SourceTier = .http
@@ -14,6 +14,8 @@ public struct NpiaAdapter: SourceAdapter {
     var cookies: any NpiaCookieSetting
     /// Seconds to wait before retry `attempt` (1-based); tests pass zero.
     var retryDelay: @Sendable (Int) -> Double
+    private let browser = NpiaBrowserFallback()
+    private static let rateLimited = "HTTP 429 rate limit"
 
     public init() {
         self.init(cookies: SharedCookieStorageJar())
@@ -95,6 +97,32 @@ public struct NpiaAdapter: SourceAdapter {
     }
 
     public func parseChapter(_ ref: ChapterRef, book: BookInfo, context: SourceContext) async throws -> ChapterResult {
+        let direct = try await readDirectly(ref, context: context)
+        guard context.settings.npia.useBrowserFallback else { return direct }
+        switch direct {
+        case .content: return direct
+        // Asking again in a browser would only prolong a rate limit.
+        case .failed(_, let message) where message == Self.rateLimited: return direct
+        default: break
+        }
+        guard let text = try await browser.read(ref, bookID: book.id, context: context),
+              case .success(let segments) = NpiaParser.validatePayload(text) else { return direct }
+        let options = Self.renderOptions(ref, context: context)
+        let rendered = NpiaParser.renderSegments(segments, options: options)
+        return .content(ChapterContent(ref: ref, html: rendered.html, images: rendered.images))
+    }
+
+    private static func renderOptions(_ ref: ChapterRef, context: SourceContext) -> NpiaParser.RenderOptions {
+        NpiaParser.RenderOptions(
+            stripLeadingSpaces: context.settings.text.stripLeadingSpaces,
+            removeNewlines: context.settings.text.removeNewlines,
+            saveImageURLsOnly: context.settings.images.saveImageURLsOnly,
+            fontMapping: FontMapping.load(),
+            imagePrefix: (ref.isNotice ? "n" : "") + String(format: "%04d", ref.index)
+        )
+    }
+
+    private func readDirectly(_ ref: ChapterRef, context: SourceContext) async throws -> ChapterResult {
         let url = URL(string: "https://\(NpiaParser.host)/proc/viewer_data/\(ref.id)")!
         let headers = NpiaAuth.headers(referer: NpiaParser.viewerURL(ref.id).absoluteString, form: true)
         let attempts = max(1, min(context.shared(for: .npia).maxRetries, 5))
@@ -115,7 +143,7 @@ public struct NpiaAdapter: SourceAdapter {
                 lastProblem = error.localizedDescription
                 continue
             }
-            if response.status == 429 { return .failed(ref, message: "HTTP 429 rate limit") }
+            if response.status == 429 { return .failed(ref, message: Self.rateLimited) }
             guard response.status == 200 else {
                 lastProblem = "HTTP \(response.status)"
                 continue
@@ -135,14 +163,7 @@ public struct NpiaAdapter: SourceAdapter {
                 lastProblem = reason
                 continue
             case .success(let segments):
-                let options = NpiaParser.RenderOptions(
-                    stripLeadingSpaces: context.settings.text.stripLeadingSpaces,
-                    removeNewlines: context.settings.text.removeNewlines,
-                    saveImageURLsOnly: context.settings.images.saveImageURLsOnly,
-                    fontMapping: FontMapping.load(),
-                    imagePrefix: (ref.isNotice ? "n" : "") + String(format: "%04d", ref.index)
-                )
-                let rendered = NpiaParser.renderSegments(segments, options: options)
+                let rendered = NpiaParser.renderSegments(segments, options: Self.renderOptions(ref, context: context))
                 return .content(ChapterContent(ref: ref, html: rendered.html, images: rendered.images))
             }
         }

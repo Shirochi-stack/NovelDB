@@ -28,8 +28,8 @@ import kotlin.math.pow
  * The `LOGINKEY` session cookie is sent as a `Cookie` header on every request, so it works with
  * any `HttpFetching`; `cookies` additionally hands it to a shared jar when the app provides one.
  *
- * TODO(Phase 5): `settings.npia.useBrowserFallback` (the desktop viewer-page fallback for chapters
- * the HTTP payload cannot deliver) needs the web engine and device testing.
+ * With `settings.npia.useBrowserFallback`, a chapter the HTTP payload cannot deliver is read from
+ * its viewer page in a web view (`NpiaBrowserFallback`).
  */
 class NpiaAdapter(
     private val cookies: NpiaCookieSetting = NpiaCookieSetting { },
@@ -42,6 +42,7 @@ class NpiaAdapter(
 
     /** Key from the last `parseBook`; chapters fall back to the saved key when it is unset. */
     @Volatile private var sessionKey: String? = null
+    private val browser = NpiaBrowserFallback()
 
     override fun matches(url: String): Boolean = NpiaParser.novelId(url) != null
 
@@ -57,6 +58,7 @@ class NpiaAdapter(
 
     internal suspend fun openBook(url: String, context: SourceContext): BookInfo {
         val novelId = NpiaParser.novelId(url) ?: throw SourceException.UnsupportedUrl(url)
+        browser.reset(novelId)
         val key = NpiaAuth.prepare(context, cookies)
         sessionKey = key
 
@@ -114,6 +116,26 @@ class NpiaAdapter(
     }
 
     override suspend fun parseChapter(ref: ChapterRef, book: BookInfo, context: SourceContext): ChapterResult {
+        val direct = readDirectly(ref, context)
+        // Asking again in a browser would only prolong a rate limit.
+        val limited = direct is ChapterResult.Failed && direct.message == RATE_LIMITED
+        if (direct is ChapterResult.Content || limited || !context.settings.npia.useBrowserFallback) return direct
+        return browser.read(ref, book.id, context)?.let { render(ref, it, context) } ?: direct
+    }
+
+    private fun render(ref: ChapterRef, payload: NpiaParser.Payload.Segments, context: SourceContext): ChapterResult {
+        val options = NpiaParser.RenderOptions(
+            stripLeadingSpaces = context.settings.text.stripLeadingSpaces,
+            removeNewlines = context.settings.text.removeNewlines,
+            saveImageUrlsOnly = context.settings.images.saveImageUrlsOnly,
+            imagePrefix = (if (ref.isNotice) "n" else "") + ref.index.toString().padStart(4, '0'),
+            fontMapping = NpiaFontMapping.mapping,
+        )
+        val rendered = NpiaParser.renderSegments(payload.segments, options)
+        return ChapterResult.Content(ChapterContent(ref, rendered.html, rendered.images))
+    }
+
+    private suspend fun readDirectly(ref: ChapterRef, context: SourceContext): ChapterResult {
         val url = "https://${NpiaParser.HOST}/proc/viewer_data/${ref.id}"
         val headers = NpiaAuth.headers(loginKey(context), referer = NpiaParser.viewerUrl(ref.id), form = true)
         val attempts = context.shared(SourceId.NPIA).maxRetries.coerceIn(1, 5)
@@ -133,7 +155,7 @@ class NpiaAdapter(
                 lastProblem = e.message ?: e.toString()
                 continue
             }
-            if (response.status == 429) return ChapterResult.Failed(ref, "HTTP 429 rate limit")
+            if (response.status == 429) return ChapterResult.Failed(ref, RATE_LIMITED)
             if (response.status != 200) {
                 lastProblem = "HTTP ${response.status}"
                 continue
@@ -151,19 +173,13 @@ class NpiaAdapter(
                     if (ref.isPaid && attempt == attempts) return ChapterResult.Refused(ref, payload.reason)
                     lastProblem = payload.reason
                 }
-                is NpiaParser.Payload.Segments -> {
-                    val options = NpiaParser.RenderOptions(
-                        stripLeadingSpaces = context.settings.text.stripLeadingSpaces,
-                        removeNewlines = context.settings.text.removeNewlines,
-                        saveImageUrlsOnly = context.settings.images.saveImageUrlsOnly,
-                        imagePrefix = (if (ref.isNotice) "n" else "") + ref.index.toString().padStart(4, '0'),
-                        fontMapping = NpiaFontMapping.mapping,
-                    )
-                    val rendered = NpiaParser.renderSegments(payload.segments, options)
-                    return ChapterResult.Content(ChapterContent(ref, rendered.html, rendered.images))
-                }
+                is NpiaParser.Payload.Segments -> return render(ref, payload, context)
             }
         }
         return ChapterResult.Failed(ref, "failed after $attempts attempts ($lastProblem)")
+    }
+
+    private companion object {
+        const val RATE_LIMITED = "HTTP 429 rate limit"
     }
 }

@@ -16000,6 +16000,73 @@ async (ids) => {
                 return None
             target = self._page
 
+        payload = self._npia_viewer_response(
+            target, chapter_url, chapter_name, self._book_url
+        )
+        if payload is None:
+            return None
+        return self._npia_build_chapter_result(
+            payload,
+            chapter_name,
+            chapter_url,
+        )
+
+    def npia_viewer_payload(
+        self,
+        chapter_url,
+        chapter_name,
+        book_url='',
+        login_key='',
+    ):
+        """The viewer JSON of one chapter, read in the browser (the native engine's fallback).
+
+        `login_key` is the app's own signed-in session. The page is opened with it, and the
+        profile gets its own session back afterwards. Without it the profile's session is used.
+        """
+        self._stop_requested = False
+        if not self._start_npia_browser('about:blank'):
+            return None
+        previous = self._npia_use_login_key(login_key) if login_key else None
+        try:
+            return self._npia_viewer_response(
+                self._page, chapter_url, chapter_name, book_url
+            )
+        finally:
+            if previous is not None:
+                try:
+                    self._context.add_cookies(previous)
+                except Exception as e:
+                    self.log(f'[Npia] Could not restore the browser session: {e}')
+
+    def _npia_use_login_key(self, login_key):
+        """Put `login_key` in the browser; returns the cookies that undo it."""
+        site = 'https://\u006e\u006f\u0076\u0065\u006c\u0070\u0069\u0061.com/'
+        kept = [
+            {key: cookie[key] for key in (
+                'name', 'value', 'domain', 'path', 'expires',
+                'httpOnly', 'secure', 'sameSite',
+            ) if cookie.get(key) is not None}
+            for cookie in self._context.cookies([site])
+            if cookie.get('name') == 'LOGINKEY'
+        ]
+        if kept:
+            # Same domain and path, so the page sees one key and not two.
+            self._context.add_cookies(
+                [{**cookie, 'value': login_key} for cookie in kept]
+            )
+            return kept
+        cookie = {
+            'name': 'LOGINKEY',
+            'value': login_key,
+            'domain': urllib.parse.urlparse(site).hostname,
+            'path': '/',
+            'secure': True,
+        }
+        self._context.add_cookies([cookie])
+        return [{**cookie, 'expires': 1}]
+
+    def _npia_viewer_response(self, target, chapter_url, chapter_name, book_url=''):
+        """Open a viewer page; the text of its viewer_data response, or None."""
         chapter_id = self._npia_chapter_id(chapter_url)
         if not chapter_id:
             self.log(
@@ -16013,8 +16080,8 @@ async (ids) => {
                 'wait_until': 'domcontentloaded',
                 'timeout': _page_ms(30000),
             }
-            if self._book_url:
-                navigation_options['referer'] = self._book_url
+            if book_url:
+                navigation_options['referer'] = book_url
             with target.expect_response(
                 lambda item: bool(re.search(
                     rf'/proc/viewer_data/{re.escape(chapter_id)}'
@@ -16049,12 +16116,7 @@ async (ids) => {
                 f'  [Npia] Viewer returned HTTP {status}: {chapter_name}'
             )
             return None
-
-        return self._npia_build_chapter_result(
-            payload,
-            chapter_name,
-            chapter_url,
-        )
+        return payload
 
     def _mpia_connect_cdp(self, port):
         """Attach Playwright to an existing Mpia Chrome CDP port."""

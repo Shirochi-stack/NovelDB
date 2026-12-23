@@ -94,6 +94,45 @@ private func form(_ request: HTTPRequest) -> [String: String] {
     return fields
 }
 
+/// Viewer pages whose own viewer_data response is `body`; loading fails when it is nil.
+private final class ViewerWeb: WebEngineProviding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var opened: [URL] = []
+    let body: String?
+
+    init(_ body: String?) { self.body = body }
+
+    var loads: [URL] { lock.lock(); defer { lock.unlock() }; return opened }
+
+    fileprivate func record(_ url: URL) { lock.lock(); opened.append(url); lock.unlock() }
+
+    func newPage(profile: String) async throws -> any WebPageDriving { ViewerPage(web: self) }
+    func presentLogin(url: URL, profile: String, userAgentSuffix: String?) async throws {}
+}
+
+private final class ViewerPage: WebPageDriving, @unchecked Sendable {
+    let web: ViewerWeb
+    private var url: URL?
+
+    init(web: ViewerWeb) { self.web = web }
+
+    func load(_ url: URL, until state: WebLoadState, timeout: TimeInterval) async throws {
+        web.record(url)
+        self.url = url
+        if web.body == nil { throw WebEngineError.navigationFailed("no page") }
+    }
+
+    func evaluateJSON(_ functionBody: String) async throws -> Data {
+        let address = "https://\(host)/proc/viewer_data/\(url?.lastPathComponent ?? "")"
+        return try JSONEncoder().encode([CapturedResponse(url: address, method: "POST", status: 200, body: web.body ?? "")])
+    }
+
+    func addInitScript(_ source: String) async {}
+    func currentURL() async -> URL? { url }
+    func html() async throws -> String { "" }
+    func close() async {}
+}
+
 final class NpiaAdapterTests: XCTestCase {
     private func context(_ http: any HTTPFetching, secrets: InMemorySecretStore = InMemorySecretStore(), configure: (inout AppSettings) -> Void = { _ in }) -> SourceContext {
         var settings = AppSettings()
@@ -271,6 +310,36 @@ final class NpiaAdapterTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? SourceError, .loginRequired(.npia))
         }
+    }
+
+    func testBrowserFallbackReadsWhatTheRequestCannot() async throws {
+        let book = BookInfo(source: .npia, id: "b", url: URL(string: "https://\(host)/novel/1")!, title: "B")
+        func ref(_ id: Int) -> ChapterRef { ChapterRef(id: "\(id)", index: id, title: "C\(id)") }
+        func run(_ ids: [Int], status: Int, body: String?, enabled: Bool = true) async throws -> ([ChapterResult], ViewerWeb) {
+            let web = ViewerWeb(body)
+            var ctx = context(RoutingHTTP { _, _ in (status, "") }) {
+                $0.shared.maxRetries = 1
+                $0.npia.useBrowserFallback = enabled
+            }
+            ctx.web = web
+            let adapter = NpiaAdapter(cookies: RecordingJar(), retryDelay: { _ in 0 })
+            var results: [ChapterResult] = []
+            for id in ids { results.append(try await adapter.parseChapter(ref(id), book: book, context: ctx)) }
+            return (results, web)
+        }
+
+        let (read, good) = try await run([7], status: 500, body: Fixture.viewer(["from the page"]))
+        guard case .content(let content)? = read.first else { return XCTFail("the viewer page has the chapter") }
+        XCTAssertEqual(content.html, "<p>from the page</p>")
+        XCTAssertEqual(good.loads.map(\.absoluteString), ["https://\(host)/viewer/7"])
+
+        let off = try await run([7], status: 500, body: Fixture.viewer(["x"]), enabled: false)
+        let limited = try await run([7], status: 429, body: Fixture.viewer(["x"]))
+        XCTAssertTrue(off.1.loads.isEmpty && limited.1.loads.isEmpty)
+
+        // After three misses in a row the web view is left alone for the book.
+        let (_, broken) = try await run([1, 2, 3, 4, 5], status: 500, body: nil)
+        XCTAssertEqual(broken.loads.count, 3)
     }
 
     func testParseChapterResults() async throws {

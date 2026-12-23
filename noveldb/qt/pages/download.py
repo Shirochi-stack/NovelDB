@@ -256,6 +256,7 @@ class DownloadPage(QWidget):
         self.author_notices.setToolTip("Include npia author notices when downloading with the native engine.")
         self.browser_fallback = Chip("Browser fallback", on_change=lambda on: context.update_settings(
             lambda s: replace(s, npia=replace(s.npia, use_browser_fallback=on))))
+        self.browser_fallback.setToolTip("Open an npia chapter in the browser when it cannot be read directly.")
         # The npia chips stay in place whatever is typed, so they can be set before a link is pasted.
         # In one group, so a narrow column wraps them together and they stay side by side.
         npia_chips = QWidget()

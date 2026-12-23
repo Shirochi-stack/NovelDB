@@ -140,7 +140,8 @@ def test_dispatcher_routes_by_engine(tmp_path):
     calls = []
 
     class FakeNpia:
-        def __init__(self, novel_input, *args):
+        def __init__(self, novel_input, *args, browser=None):
+            assert browser is worker
             calls.append(("npia", novel_input))
 
         def run(self):

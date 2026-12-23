@@ -120,6 +120,10 @@ class AccessBlockedError(Exception):
     pass
 
 
+class RateLimitedError(AccessBlockedError):
+    """The site answered HTTP 429: nothing may be asked of it again for now."""
+
+
 class InvalidChapterPayloadError(ValueError):
     """Raised when viewer_data is an error response instead of chapter JSON."""
     pass
@@ -703,7 +707,7 @@ class DownloaderCore:
                     response = self.auth.session.post(url, timeout=request_timeout(15))
 
                     if response.status_code == 429:
-                        raise AccessBlockedError(
+                        raise RateLimitedError(
                             f"Chapter {chapter_id}: HTTP 429 rate limit"
                         )
                     if response.status_code != 200:
