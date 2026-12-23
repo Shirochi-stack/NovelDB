@@ -180,7 +180,7 @@ def test_library_dispatch_overrides_the_current_download_range_and_formats(tmp_p
     from noveldb.core.settings.model import AppSettings
     seen = []
     class Download:
-        def __init__(self, address, settings, *args):
+        def __init__(self, address, settings, *args, **kwargs):
             seen.append(settings)
         def run(self):
             return {"ok": True}

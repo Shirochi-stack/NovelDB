@@ -247,7 +247,7 @@ def test_a_job_starting_takes_the_current_settings():
     from noveldb.core.queue.model import Job
 
     class FakeNpia:
-        def __init__(self, *args):
+        def __init__(self, *args, **kwargs):
             pass
 
         def run(self):
