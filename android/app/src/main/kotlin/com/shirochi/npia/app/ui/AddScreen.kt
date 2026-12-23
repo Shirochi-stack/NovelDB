@@ -192,9 +192,17 @@ fun AddScreen(model: AppViewModel, onQueued: () -> Unit) {
             ToggleChip("Generate on stop", run.generateOnStop) { v -> edit { it.copy(generateOnStop = v) } }
             ToggleChip("Use Cache", run.useCache) { v -> edit { it.copy(useCache = v) } }
             ToggleChip("Cache Images", run.cacheImages) { v -> edit { it.copy(cacheImages = v) } }
+            // The npia chips stay in place whatever is typed, so they can be set before a link is pasted.
+            ToggleChip("Download Author Notices", settings.npia.includeNotices) { v ->
+                manager.updateSettings { it.copy(npia = it.npia.copy(includeNotices = v)) }
+            }
+            ToggleChip("Browser fallback", settings.npia.useBrowserFallback) { v ->
+                manager.updateSettings { it.copy(npia = it.npia.copy(useBrowserFallback = v)) }
+            }
         }
 
-        if (source != null) {
+        // npia's own options are the two chips above.
+        if (source != null && source != SourceId.NPIA) {
             SourceOptions(source, settings) { next ->
                 manager.updateSettings { it.copy(sources = next.sources, images = next.images, npia = next.npia) }
             }

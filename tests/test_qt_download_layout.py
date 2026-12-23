@@ -119,26 +119,20 @@ def test_separate_txt_is_available_on_download_page_and_uses_source_settings(win
     assert page.context.settings.shared.separate_txt
 
 
-def test_author_notices_are_shown_for_npia_urls_and_synced(window):
+def test_npia_chips_are_always_shown_and_synced(window):
     from dataclasses import replace
 
     page = window.download
-    page.input.clear()
-    page._detect()
-    assert page.author_notices.isHidden()
-    page.input.setPlainText("https://\u006e\u006f\u0076\u0065\u006c\u0070\u0069\u0061.com/novel/12345")
-    page._detect()
-    assert page._source == "npia"
-    assert not page.author_notices.isHidden()
-    original = page.context.settings.npia.include_notices
-    assert page.author_notices.isChecked() == original
-    page.author_notices.click()
-    assert page.context.settings.npia.include_notices != original
-    page.context.update_settings(lambda s: replace(s, npia=replace(s.npia, include_notices=original)))
-    assert page.author_notices.isChecked() == original
-    page.input.setPlainText("https://example.com/book\nhttps://\u006e\u006f\u0076\u0065\u006c\u0070\u0069\u0061.com/novel/12345")
-    page._detect()
-    assert not page.author_notices.isHidden()
-    page.input.setPlainText("https://example.com/book")
-    page._detect()
-    assert page.author_notices.isHidden()
+    npia = "https://\u006e\u006f\u0076\u0065\u006c\u0070\u0069\u0061.com/novel/12345"
+    for text in ("", npia, "https://example.com/book\n" + npia, "https://example.com/book"):
+        page.input.setPlainText(text)
+        page._detect()
+        assert not page.author_notices.isHidden()
+        assert not page.browser_fallback.isHidden()
+    for chip, field in ((page.author_notices, "include_notices"), (page.browser_fallback, "use_browser_fallback")):
+        original = getattr(page.context.settings.npia, field)
+        assert chip.isChecked() == original
+        chip.click()
+        assert getattr(page.context.settings.npia, field) != original
+        page.context.update_settings(lambda s: replace(s, npia=replace(s.npia, **{field: original})))
+        assert chip.isChecked() == original

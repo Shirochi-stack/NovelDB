@@ -133,6 +133,9 @@ struct AddURLView: View {
                     ChipToggle(title: "Generate on stop", isOn: sharedOnly(\.generateOnStop))
                     ChipToggle(title: "Use Cache", isOn: overridable(\.useCache, \.useCache))
                     ChipToggle(title: "Cache Images", isOn: overridable(\.cacheImages, \.cacheImages))
+                    // The npia chips stay in place whatever is typed, so they can be set before a link is pasted.
+                    ChipToggle(title: "Download Author Notices", isOn: settingsBinding(\.npia.includeNotices))
+                    ChipToggle(title: "Browser fallback", isOn: settingsBinding(\.npia.useBrowserFallback))
                 }
             } header: {
                 Text(source.map { "Download settings (\($0.rawValue))" } ?? "Download settings")
@@ -245,9 +248,6 @@ struct AddURLView: View {
                 FlowLayout(spacing: 8) {
                     ForEach(groups, id: \.self) { group in
                         switch group {
-                        case .npia:
-                            ChipToggle(title: "Download Author Notices", isOn: settingsBinding(\.npia.includeNotices))
-                            ChipToggle(title: "Browser fallback", isOn: settingsBinding(\.npia.useBrowserFallback))
                         case .kpage:
                             ChipToggle(title: "Skip last page", isOn: settingsBinding(\.sources.kpage.skipLastPage))
                             ChipToggle(title: "Keep filler", isOn: settingsBinding(\.sources.kpage.keepFiller))

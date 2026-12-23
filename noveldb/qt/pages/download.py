@@ -254,8 +254,18 @@ class DownloadPage(QWidget):
         self.author_notices = Chip("Download Author Notices", on_change=lambda on: context.update_settings(
             lambda s: replace(s, npia=replace(s.npia, include_notices=on))))
         self.author_notices.setToolTip("Include npia author notices when downloading with the native engine.")
+        self.browser_fallback = Chip("Browser fallback", on_change=lambda on: context.update_settings(
+            lambda s: replace(s, npia=replace(s.npia, use_browser_fallback=on))))
+        # The npia chips stay in place whatever is typed, so they can be set before a link is pasted.
+        # In one group, so a narrow column wraps them together and they stay side by side.
+        npia_chips = QWidget()
+        nl = QHBoxLayout(npia_chips)
+        nl.setContentsMargins(0, 0, 0, 0)
+        nl.setSpacing(8)
+        nl.addWidget(self.author_notices)
+        nl.addWidget(self.browser_fallback)
         chips_row = flow(self.skip_paid, self.number_chapters, self.generate_on_stop, self.use_cache,
-                         self.cache_images, self.author_notices)
+                         self.cache_images, npia_chips)
 
         # Output -----------------------------------------------------------------------
         self.folder = QLineEdit()
@@ -488,7 +498,7 @@ class DownloadPage(QWidget):
         self.separate_txt.set_quietly(run.separate_txt)
         self.separate_txt_row.setVisible("txt" in run.formats)
         self.author_notices.set_quietly(s.npia.include_notices)
-        self.author_notices.setVisible(any(src == NPIA for _line, src in self._lines))
+        self.browser_fallback.set_quietly(s.npia.use_browser_fallback)
         self.export_layout_row.setVisible("folder" in run.formats or "zip" in run.formats)
         self.manga_layout.set_quietly(not s.images.webtoon_export)
         self.webtoon_layout.set_quietly(s.images.webtoon_export)

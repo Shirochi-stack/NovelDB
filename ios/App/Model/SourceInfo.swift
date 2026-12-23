@@ -2,9 +2,8 @@ import Foundation
 import NpiaCore
 import NpiaSources
 
-/// Source-specific option groups the Add screen and settings show.
+/// Source-specific option groups the Add screen shows (npia's chips are always there, in the download settings).
 enum SourceOptionGroup: Hashable {
-    case npia
     case kpage
     case ntkCover
     case koboLayout
@@ -32,7 +31,6 @@ enum SourceInfo {
 
     static func groups(for source: SourceID) -> [SourceOptionGroup] {
         switch source {
-        case .npia: return [.npia]
         case .kpage: return [.kpage]
         case .ntk: return [.ntkCover]
         case .kobo: return [.koboLayout]
