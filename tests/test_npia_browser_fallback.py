@@ -1,11 +1,16 @@
 """npia's browser fallback: a chapter the direct request cannot read is opened in the browser."""
 
+import io
 import json
 import threading
+import zipfile
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
 import pytest
+import requests
+from PIL import Image
 
 from downloader_core import AccessBlockedError, RateLimitedError
 from external_scraper import ExternalScraper
@@ -40,7 +45,9 @@ class Scraper:
         self.cleaned += 1
 
 
-def run(tmp_path, monkeypatch, direct, answer=lambda url: GOOD, chapters=2, enabled=True, saved_key="", key="guest"):
+def run(tmp_path, monkeypatch, direct, answer=lambda url: GOOD, chapters=2, enabled=True, saved_key="", key="guest",
+        session=None, formats=("txt",)):
+    """`session`: chapters are rendered for real and their images requested with it."""
     class Downloader:
         stop_signal = False
 
@@ -59,17 +66,18 @@ def run(tmp_path, monkeypatch, direct, answer=lambda url: GOOD, chapters=2, enab
         def download_chapter_content(self, chapter_id, max_retries):
             return direct(chapter_id)
 
-    monkeypatch.setattr(pipeline, "extract_chapter_content_and_images",
-                        lambda content, *args, **kwargs: (f"<p>{content}</p>", [], 0))
+    if session is None:
+        monkeypatch.setattr(pipeline, "extract_chapter_content_and_images",
+                            lambda content, *args, **kwargs: (f"<p>{content}</p>", [], 0))
     s = AppSettings()
-    s = replace(s, shared=replace(s.shared, use_cache=False, formats=("txt",), interval_min=0, interval_max=0, threads=1),
+    s = replace(s, shared=replace(s.shared, use_cache=False, formats=formats, interval_min=0, interval_max=0, threads=1),
                 npia=replace(s.npia, include_notices=False, use_browser_fallback=enabled),
                 secrets=replace(s.secrets, loginkey=saved_key))
     scraper = Scraper(answer=answer)
     worker = BrowserWorker(scraper_factory=lambda logger: scraper)
     logs = []
     try:
-        result = NpiaJob("77", s, SimpleNamespace(session=None, loginkey=key), events=CallbackEvents(log=logs.append),
+        result = NpiaJob("77", s, SimpleNamespace(session=session, loginkey=key), events=CallbackEvents(log=logs.append),
                          output_dir=str(tmp_path), downloader_factory=Downloader, browser=worker).run()
         worker.submit(lambda _s: None).result(5)
     finally:
@@ -89,6 +97,65 @@ def test_failed_chapters_are_read_in_the_browser(tmp_path, monkeypatch, direct):
     assert [r[0] for r in scraper.reads] == [f"https://{SITE_DOMAIN}/viewer/{i}" for i in (1, 2)]
     assert scraper.reads[0][1] == f"https://{SITE_DOMAIN}/novel/77"
     assert scraper.cleaned == 1  # the browser opened for this book is closed after it
+
+
+@pytest.fixture
+def image_server():
+    """A local image host: `/a.png` is a picture, anything else is missing."""
+    picture = io.BytesIO()
+    Image.new("RGB", (32, 32), "red").save(picture, "PNG")
+    requested = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requested.append(self.path)
+            body = picture.getvalue() if self.path == "/a.png" else b""
+            self.send_response(200 if body else 404)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield SimpleNamespace(url=f"http://127.0.0.1:{server.server_port}", requested=requested)
+    server.shutdown()
+    server.server_close()
+    thread.join(5)
+
+
+def illustrated(url):
+    return json.dumps({"s": [{"text": "from the browser"}, {"text": f'<img src="{url}">'}]})
+
+
+def test_an_illustrated_chapter_read_in_the_browser_keeps_its_image(tmp_path, monkeypatch, image_server):
+    with requests.Session() as session:
+        result, scraper, logs = run(tmp_path, monkeypatch, lambda _id: None, chapters=1, session=session,
+                                    formats=("epub",), answer=lambda url: illustrated(image_server.url + "/a.png"))
+    assert result["ok"] and not result["warnings"], (result, logs)
+    assert len(scraper.reads) == 1 and image_server.requested == ["/a.png"]
+    epub = next(path for path in result["outputs"] if path.endswith(".epub"))
+    with zipfile.ZipFile(epub) as book:
+        images = [name for name in book.namelist() if "/Images/" in name]
+        assert len(images) == 1, book.namelist()
+        with Image.open(io.BytesIO(book.read(images[0]))) as image:
+            assert image.size == (32, 32)
+        name = images[0].rsplit("/", 1)[-1]
+        chapter = next(text for text in (book.read(n).decode("utf-8") for n in book.namelist() if n.endswith(".xhtml"))
+                       if "from the browser" in text)
+        assert f"Images/{name}" in chapter
+
+
+def test_a_missing_image_does_not_lose_the_chapter_read_in_the_browser(tmp_path, monkeypatch, image_server):
+    with requests.Session() as session:
+        result, _scraper, logs = run(tmp_path, monkeypatch, lambda _id: None, chapters=1, session=session,
+                                     answer=lambda url: illustrated(image_server.url + "/gone.png"))
+    assert result["ok"] and result["warnings"] == ["1 image(s) failed"], (result, logs)
+    assert not result["raw"]["failed_chapters"]
 
 
 def test_the_browser_stays_closed_when_it_is_not_needed_or_off(tmp_path, monkeypatch):

@@ -342,6 +342,38 @@ final class NpiaAdapterTests: XCTestCase {
         XCTAssertEqual(broken.loads.count, 3)
     }
 
+    func testBrowserFallbackKeepsChapterImages() async throws {
+        let book = BookInfo(source: .npia, id: "b", url: URL(string: "https://\(host)/novel/1")!, title: "B")
+        let image = "https://\(imageHost)/imagebox/x/y.gif"
+        let body = Fixture.viewer(["from the page", "<img src=\"//\(imageHost)/imagebox/x/y.gif\">"])
+        func read(urlsOnly: Bool) async throws -> ChapterContent? {
+            let web = ViewerWeb(body)
+            var ctx = context(RoutingHTTP { _, _ in (500, "") }) {
+                $0.shared.maxRetries = 1
+                $0.npia.useBrowserFallback = true
+                $0.images.saveImageURLsOnly = urlsOnly
+            }
+            ctx.web = web
+            let ref = ChapterRef(id: "7", index: 7, title: "C7")
+            let result = try await NpiaAdapter(cookies: RecordingJar(), retryDelay: { _ in 0 })
+                .parseChapter(ref, book: book, context: ctx)
+            XCTAssertEqual(web.loads.map(\.absoluteString), ["https://\(host)/viewer/7"])
+            guard case .content(let content) = result else { return nil }
+            return content
+        }
+
+        let first = try await read(urlsOnly: false)
+        let downloaded = try XCTUnwrap(first)
+        XCTAssertEqual(downloaded.html, #"<p>from the page</p><p><img alt="1" src="images/0007_01.gif" width="100%"/></p>"#)
+        XCTAssertEqual(downloaded.images.map(\.url.absoluteString), [image])
+        XCTAssertEqual(downloaded.images.map(\.filename), ["images/0007_01.gif"])
+
+        let second = try await read(urlsOnly: true)
+        let linked = try XCTUnwrap(second)
+        XCTAssertTrue(linked.html.contains("src=\"\(image)\""), linked.html)
+        XCTAssertTrue(linked.images.isEmpty)
+    }
+
     func testParseChapterResults() async throws {
         let http = RoutingHTTP { request, count in
             switch request.url.lastPathComponent {

@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
@@ -52,6 +53,31 @@ def _external_cache_dir():
         return os.path.join(str(_paths.cache_dir(_get_base_dir())), 'external')
     except Exception:
         return os.path.join(_get_base_dir(), '.cache', 'external')
+
+
+def _full_image_sources(content_html, chapter):
+    """The chapter's text with its listed images' addresses written in full, as the list has them.
+
+    The outputs link a saved image by finding its address in the text. A page may write it as
+    ``//host/a.png`` (npia does) or ``/a.png``, which was never found: the image was saved, and the
+    chapter still pointed at the site."""
+    urls = {html.unescape(image.get('url') or '').strip()
+            for image in chapter.get('images') or [] if isinstance(image, dict)} - {''}
+    if not content_html or not urls:
+        return content_html
+    base = chapter.get('chapterUrl') or 'https://'
+
+    def full(match):
+        source = html.unescape(match.group(3)).strip()
+        try:
+            url = urllib.parse.urljoin(base, source)
+        except ValueError:
+            return match.group(0)
+        if not source or url == source or url not in urls:
+            return match.group(0)
+        return f'{match.group(1)}{match.group(2)}{html.escape(url, quote=True)}{match.group(2)}'
+
+    return re.sub(r'(<img\b[^>]*?\ssrc=)(["\'])(.*?)\2', full, content_html, flags=re.IGNORECASE | re.DOTALL)
 
 
 def _sanitize_filename(name):
@@ -3023,7 +3049,7 @@ img { display: block; max-width: 100%; max-height: 100%;
                     'chapterName', f'Chapter {chapter_number}'
                 )
                 is_notice = bool(ch_data.get('_is_notice'))
-                content_html = ch_data.get('contentHtml', '')
+                content_html = _full_image_sources(ch_data.get('contentHtml', ''), ch_data)
                 if ExternalPipelineMixin._blank_paragraph_lines_enabled(self):
                     content_html = ExternalPipelineMixin._space_html_paragraphs(
                         content_html
@@ -3953,7 +3979,7 @@ img { display: block; max-width: 100%; max-height: 100%;
             ch_name = ch_data.get(
                 'chapterName', f'Chapter {chapter_number}'
             )
-            content_html = ch_data.get('contentHtml', '')
+            content_html = _full_image_sources(ch_data.get('contentHtml', ''), ch_data)
             if ExternalPipelineMixin._blank_paragraph_lines_enabled(self):
                 content_html = ExternalPipelineMixin._space_html_paragraphs(
                     content_html

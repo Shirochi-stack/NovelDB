@@ -408,6 +408,35 @@ class NpiaAdapterTest {
     }
 
     @Test
+    fun browserFallbackKeepsChapterImages() = runTest {
+        val book = BookInfo(SourceId.NPIA, "b", "https://$HOST/novel/1", "B")
+        val image = "https://$IMAGE_HOST/imagebox/x/y.gif"
+        val body = Fixture.viewer("from the page", "<img src=\"//$IMAGE_HOST/imagebox/x/y.gif\">")
+        suspend fun read(urlsOnly: Boolean): ChapterResult.Content {
+            val settings = AppSettings(shared = SharedSettings(maxRetries = 1), npia = NpiaSettings(useBrowserFallback = true))
+            val web = ViewerWeb(body)
+            val ctx = SourceContext(
+                RoutingHttp { _, _ -> 500 to "" }, web, InMemorySecretStore(),
+                settings.copy(images = settings.images.copy(saveImageUrlsOnly = urlsOnly)),
+            )
+            val result = NpiaAdapter(RecordingJar()) { 0.0 }.parseChapter(ChapterRef("7", 7, "C7"), book, ctx)
+            assertEquals("https://$HOST/viewer/7", web.pages.single().url)
+            return result as ChapterResult.Content
+        }
+
+        val downloaded = read(urlsOnly = false).content
+        assertEquals(
+            "<p>from the page</p><p><img alt=\"1\" src=\"images/0007_01.gif\" width=\"100%\"/></p>",
+            downloaded.html,
+        )
+        assertEquals(listOf(image to "images/0007_01.gif"), downloaded.images.map { it.url to it.filename })
+
+        val linked = read(urlsOnly = true).content
+        assertTrue(linked.html, linked.html.contains("src=\"$image\""))
+        assertTrue(linked.images.isEmpty())
+    }
+
+    @Test
     fun parseChapterResults() = runTest {
         val http = RoutingHttp { request, count ->
             when (request.url.substringAfterLast('/')) {
