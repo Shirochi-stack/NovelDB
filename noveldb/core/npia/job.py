@@ -14,7 +14,7 @@ import time
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Optional
 
-from downloader_core import DownloaderCore, validate_chapter_payload
+from downloader_core import AccessBlockedError, DownloaderCore, validate_chapter_payload
 from noveldb.core.events import CancelToken, JobEvents, Prompts, format_eta
 from noveldb.core.npia.pipeline import NpiaPipelineMixin
 from noveldb.core.settings.legacy_vars import npia_values
@@ -82,6 +82,11 @@ class NpiaJob(NpiaPipelineMixin):
 
     # -- browser fallback ----------------------------------------------------------
 
+    def _browser_available(self, novel_id) -> bool:
+        return self._browser is not None and not self._stop_requested and (
+            novel_id != self._browser_book or self._browser_misses < self.BROWSER_MISSES
+        )
+
     def _read_in_browser(self, chapter: dict, novel_id) -> Optional[str]:
         """The viewer JSON of a chapter the direct request could not read, or None."""
         if self._browser is None:
@@ -89,7 +94,7 @@ class NpiaJob(NpiaPipelineMixin):
         with self._browser_lock:  # one page at a time, whatever the threads
             if novel_id != self._browser_book:
                 self._browser_book, self._browser_misses = novel_id, 0
-            if self._stop_requested or self._browser_misses >= self.BROWSER_MISSES:
+            if not self._browser_available(novel_id):
                 return None
             title = chapter.get("title") or chapter["id"]
             self.log_message(f"Browser fallback: opening {title} in the browser.")
@@ -103,6 +108,9 @@ class NpiaJob(NpiaPipelineMixin):
                     self.log_message(f"Browser fallback: read {title}.")
                     return payload
                 reason = "no chapter content"
+            except AccessBlockedError as exc:
+                self.log_message(f"Browser fallback: {title} blocked. {exc}")
+                raise
             except Exception as exc:
                 reason = str(exc) or type(exc).__name__
             self._browser_misses += 1

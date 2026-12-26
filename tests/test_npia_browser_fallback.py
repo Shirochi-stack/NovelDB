@@ -12,7 +12,7 @@ import pytest
 import requests
 from PIL import Image
 
-from downloader_core import AccessBlockedError, RateLimitedError
+from downloader_core import AccessBlockedError, DownloaderCore, RateLimitedError
 from external_scraper import ExternalScraper
 from noveldb.core.events import CallbackEvents
 from noveldb.core.external.browser_worker import BrowserWorker
@@ -48,12 +48,7 @@ class Scraper:
 def run(tmp_path, monkeypatch, direct, answer=lambda url: GOOD, chapters=2, enabled=True, saved_key="", key="guest",
         session=None, formats=("txt",)):
     """`session`: chapters are rendered for real and their images requested with it."""
-    class Downloader:
-        stop_signal = False
-
-        def __init__(self, auth, log):
-            pass
-
+    class Downloader(DownloaderCore):
         def fetch_metadata(self, novel_id):
             return {"title": "Book", "author": "A"}
 
@@ -63,7 +58,9 @@ def run(tmp_path, monkeypatch, direct, answer=lambda url: GOOD, chapters=2, enab
         def fetch_chapter_list(self, novel_id, **kwargs):
             return [{"id": str(i), "title": f"Chapter {i}"} for i in range(1, chapters + 1)]
 
-        def download_chapter_content(self, chapter_id, max_retries):
+        def download_chapter_content(self, chapter_id, max_retries, **options):
+            if direct is None:
+                return super().download_chapter_content(chapter_id, max_retries, **options)
             return direct(chapter_id)
 
     if session is None:
@@ -88,6 +85,30 @@ def run(tmp_path, monkeypatch, direct, answer=lambda url: GOOD, chapters=2, enab
 
 def blocked(_id):
     raise AccessBlockedError("viewer access restricted")
+
+
+@pytest.mark.parametrize("body", ["not JSON", "", "<html>error</html>"])
+def test_bad_http_200_goes_straight_to_browser(tmp_path, monkeypatch, body):
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(status_code=200, text=body if len(calls) == 1 else GOOD)
+
+    session = requests.Session()
+    monkeypatch.setattr(session, "post", post)
+    result, scraper, logs = run(tmp_path, monkeypatch, None, chapters=1, session=session)
+    assert result["ok"] and len(calls) == len(scraper.reads) == 1, logs
+    assert not any("Retrying" in line or "Cooldown" in line for line in logs)
+
+
+def test_bad_http_200_retries_when_browser_off(tmp_path, monkeypatch):
+    responses = iter(["not JSON", GOOD])
+    session = requests.Session()
+    monkeypatch.setattr(session, "post", lambda *a, **kw: SimpleNamespace(status_code=200, text=next(responses)))
+    result, scraper, logs = run(tmp_path, monkeypatch, None, chapters=1, session=session, enabled=False)
+    assert result["ok"] and not scraper.reads, logs
+    assert any("recovered on attempt 2" in line for line in logs)
 
 
 @pytest.mark.parametrize("direct", [lambda _id: None, blocked])
@@ -172,6 +193,12 @@ def test_a_rate_limit_is_not_retried_in_the_browser(tmp_path, monkeypatch):
     result, scraper, _logs = run(tmp_path, monkeypatch, limited)
     assert scraper.reads == []
     assert len(result["raw"]["blocked_chapters"]) == 1
+
+
+def test_browser_login_notice_stops_the_queue(tmp_path, monkeypatch):
+    result, scraper, logs = run(tmp_path, monkeypatch, lambda _id: None, answer=blocked)
+    assert len(scraper.reads) == len(result["raw"]["blocked_chapters"]) == 1, logs
+    assert any("viewer access restricted" in line for line in logs)
 
 
 def test_the_browser_is_left_alone_after_misses_in_a_row(tmp_path, monkeypatch):

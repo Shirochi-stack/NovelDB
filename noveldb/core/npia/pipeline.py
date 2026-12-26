@@ -958,7 +958,11 @@ table, th, td {
                 chapter_starts[idx] = time.perf_counter()
             blocked = None
             try:
-                content = self.downloader.download_chapter_content(selected_total[idx]['id'], max_retries)
+                browser_available = getattr(self, '_browser_available', None)
+                options = {"browser_available": True} if browser_available and browser_available(novel_id) else {}
+                content = self.downloader.download_chapter_content(
+                    selected_total[idx]['id'], max_retries, **options
+                )
             except RateLimitedError:
                 raise  # asking again in a browser would only prolong the limit
             except AccessBlockedError as exc:

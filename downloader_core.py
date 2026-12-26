@@ -651,7 +651,7 @@ class DownloaderCore:
     # After all cooldown tiers are spent the chapter is marked as failed.
     COOLDOWN_TIERS = (10, 30, 60)
 
-    def download_chapter_content(self, chapter_id, max_retries=None):
+    def download_chapter_content(self, chapter_id, max_retries=None, *, browser_available=False):
         """
         Fetches the JSON content for a specific chapter.
         Corresponds to the 'viewer_data' call in the legacy code.
@@ -664,6 +664,8 @@ class DownloaderCore:
         If every attempt in a round fails, an escalating cooldown
         (10 s \u2192 30 s \u2192 60 s) is applied before the full round is retried.
 
+        With a browser available, return None on an unusable HTTP 200 so the
+        caller can try the viewer immediately.
         Login/age blocks raise AccessBlockedError immediately (no retry).
         Returns the raw JSON string on success, or None if every round
         fails \u2014 in which case a prominent "FAILED" line is logged.
@@ -715,28 +717,14 @@ class DownloaderCore:
                         continue
 
                     text = response.text or ""
-                    if not text.strip():
-                        # Detailed debug info to diagnose auth/empty response issues
-                        has_loginkey = bool(self.auth.loginkey)
-                        loginkey_preview = self.auth.loginkey[:8] + "..." if has_loginkey else "(empty)"
-                        resp_ct = response.headers.get("content-type", "?")
-                        resp_cl = response.headers.get("content-length", "?")
-                        resp_cookies = ", ".join(f"{c.name}={c.value[:10]}..." for c in response.cookies) or "(none)"
-                        set_cookie = response.headers.get("set-cookie", "(none)")[:100]
-                        self.log(
-                            f"Chapter {chapter_id}: empty response body on attempt {attempt}/{max_retries}\n"
-                            f"  \u2192 HTTP {response.status_code} | Content-Type: {resp_ct} | Content-Length: {resp_cl}\n"
-                            f"  \u2192 LOGINKEY: {loginkey_preview} | Response cookies: {resp_cookies}\n"
-                            f"  \u2192 Set-Cookie header: {set_cookie}\n"
-                            f"  \u2192 Raw body repr: {repr(response.content[:200])}\n"
-                            f"  \u2192 Hint: If free chapters work but premium ones don't, check that you have an active subscription or have purchased this chapter."
-                        )
-                        _schedule_retry("empty response body", attempt)
-                        continue
-
                     try:
+                        if not text.strip():
+                            raise InvalidChapterPayloadError("empty response body")
                         validate_chapter_payload(text)
                     except InvalidChapterPayloadError as exc:
+                        if browser_available:
+                            self.log(f"Chapter {chapter_id}: {exc}. Trying browser fallback.")
+                            return None
                         _schedule_retry(str(exc), attempt)
                         continue
 

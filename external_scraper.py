@@ -128,7 +128,7 @@ def sync_playwright(log=None):
     return _sync_playwright()
 
 
-from downloader_core import parse_npia_notice_html, parse_npia_status
+from downloader_core import AccessBlockedError, parse_npia_notice_html, parse_npia_status
 from noveldb.core.net_timeouts import (
     apply_page_defaults as _apply_page_defaults,
     page_timeout as _page_s,
@@ -16000,9 +16000,13 @@ async (ids) => {
                 return None
             target = self._page
 
-        payload = self._npia_viewer_response(
-            target, chapter_url, chapter_name, self._book_url
-        )
+        try:
+            payload = self._npia_viewer_response(
+                target, chapter_url, chapter_name, self._book_url
+            )
+        except AccessBlockedError as exc:
+            self.log(f'  [Npia] {chapter_name}: {exc}')
+            return None
         if payload is None:
             return None
         return self._npia_build_chapter_result(
@@ -16094,7 +16098,19 @@ async (ids) => {
                     chapter_url,
                     **navigation_options,
                 )
+                # A signed-out viewer displays this notice without requesting viewer_data.
+                notice = target.get_by_text("로그인이 필요한 회차입니다.", exact=True)
+                if notice.count():
+                    # The modal is initially hidden during DOMContentLoaded.
+                    try:
+                        notice.first.wait_for(state="visible", timeout=2000)
+                    except PlaywrightTimeoutError:
+                        pass
+                    else:
+                        raise AccessBlockedError("Sign in to npia to read this chapter.")
             response = response_info.value
+        except AccessBlockedError:
+            raise
         except Exception as e:
             self.log(
                 f'  [Npia] Viewer response was not received: '
