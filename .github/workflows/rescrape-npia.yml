@@ -86,11 +86,6 @@ jobs:
           script: |
             const fs = require('fs');
             const sweep = JSON.parse(fs.readFileSync('.cache/npia-author-continuation.json', 'utf8'));
-            if (sweep.degraded_anonymous) {
-              core.warning('Public metadata refreshed; account-only metadata and author sweep state retained. No author continuation queued.');
-              await core.summary.addRaw('**Degraded anonymous refresh:** public metadata published; account-only metadata retained, author sweep not advanced. Verify metadata-account sign-in before a full authenticated refresh.\n').write();
-              return;
-            }
             await core.summary.addRaw(`Author sweep: ${sweep.completed.length}/${sweep.total} complete; ${sweep.remaining_catalogs ?? sweep.remaining} catalogs and ${sweep.remaining_identities ?? 0} author identities remaining.\n`).write();
             if (sweep.continuation_required) {
               await github.rest.actions.createWorkflowDispatch({

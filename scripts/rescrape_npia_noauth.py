@@ -151,10 +151,6 @@ def make_search_session(source=None):
     return session
 
 
-class MetadataLoginError(RuntimeError):
-    """Expected login failure; callers can explicitly choose public-only mode."""
-
-
 def login_metadata_session(session, *, retries=4, sleep=time.sleep):
     """Log in once with environment credentials, verifying the returned account state."""
     email = os.environ.get('NPIA_METADATA_EMAIL', '').strip()
@@ -162,7 +158,7 @@ def login_metadata_session(session, *, retries=4, sleep=time.sleep):
     if not email and not password:
         return False
     if not email or not password:
-        raise MetadataLoginError('Both metadata email and password secrets are required')
+        raise RuntimeError('Both metadata email and password secrets are required')
     for attempt in range(1, retries + 1):
         # This is a newly generated client key, not a stored account-session key.
         session.cookies.set('LOGINKEY', secrets.token_hex(16) + '_' + secrets.token_hex(16),
@@ -183,77 +179,13 @@ def login_metadata_session(session, *, retries=4, sleep=time.sleep):
                 raise PermissionError('account session not established')
             return True
         except PermissionError:
-            raise MetadataLoginError('Metadata account login was rejected or requires an interactive check') from None
+            raise RuntimeError('Metadata account login was rejected or requires an interactive check') from None
         except Exception:
             # Never include response bodies, exception text, email, or password.
             print(f'Metadata login attempt {attempt}/{retries} temporarily failed', flush=True)
             if attempt == retries:
-                raise MetadataLoginError('Metadata account login unavailable after retries') from None
+                raise RuntimeError('Metadata account login unavailable after retries') from None
             sleep(min(2 ** (attempt - 1), 8))
-
-
-def initialize_metadata_session():
-    """Never reuse a failed/partially authenticated session in public mode."""
-    session = make_search_session()
-    try:
-        authenticated = login_metadata_session(session)
-    except MetadataLoginError as error:
-        session.close()
-        print(f"::warning::{error}; continuing with public metadata only.", flush=True)
-        return make_search_session(), False, True
-    return session, authenticated, False
-
-
-def account_only(age):
-    try:
-        return int(age) >= 19
-    except (TypeError, ValueError):
-        return False
-
-
-def merge_public_fallback(fresh, existing, old_full):
-    """Treat anonymous results as an update set, not authoritative deletions.
-
-    Keep account-only records and omitted/ambiguous fields from the last
-    successful refresh. A later authenticated run can apply authoritative
-    removals and zero values normally.
-    """
-    compact_fields = {
-        "title": 1, "author": 2, "cover": 3, "tags": 4, "views": 5,
-        "likes": 6, "chapters": 7, "complete": 8, "updated": 9,
-        "age": 11, "published": 20,
-    }
-    rows = {str(row[0]): row for row in existing}
-    for nid, novel in list(fresh.items()):
-        row = rows.get(nid, [])
-        previous = dict(old_full.get(nid, {}))
-        if account_only(novel.get("age")) or account_only(previous.get("age")) or (
-                len(row) > 11 and account_only(row[11])):
-            del fresh[nid]
-            continue
-        if not row and not previous:
-            if not str(novel.get("title") or "").strip():
-                del fresh[nid]
-            continue
-        for name, idx in compact_fields.items():
-            if len(row) > idx:
-                previous[name] = row[idx]
-        # Preserve known values for fields that the anonymous listing omitted
-        # or supplied only as empty/zero defaults.
-        merged = dict(previous)
-        for key, value in novel.items():
-            if value not in (None, "", [], 0, "0") and (
-                    not isinstance(value, str) or value.strip()):
-                merged[key] = value
-            elif key not in merged:
-                merged[key] = value
-        old_tags = previous.get("tags") or []
-        new_tags = novel.get("tags") or []
-        merged["tags"] = list(dict.fromkeys(old_tags + new_tags))
-        merged["cover"] = preserve_cover(novel.get("cover", ""), previous.get("cover", ""),
-                                       old_full.get(nid, {}).get("cover", ""))
-        merged["id"] = novel["id"]
-        fresh[nid] = merged
 
 
 def get_json_with_retry(session, params, retries, timeout=120):
@@ -557,11 +489,11 @@ def main():
     if args.author_sweep_id and public_state.get('author_sweep', {}).get('id') != args.author_sweep_id:
         parser.error('Saved author sweep has changed; refusing a stale continuation')
 
+    session = make_search_session()
+
     print('Initializing metadata session...')
-    session, authenticated, degraded = initialize_metadata_session()
-    print('Metadata account login verified.' if authenticated else
-          'DEGRADED: public-only metadata session.' if degraded else
-          'Anonymous metadata session.', flush=True)
+    authenticated = login_metadata_session(session)
+    print('Metadata account login verified.' if authenticated else 'Anonymous metadata session.', flush=True)
     try:
         session.get("https://\u006e\u006f\u0076\u0065\u006c\u0070\u0069\u0061.com", timeout=15)
     except Exception:
@@ -572,7 +504,7 @@ def main():
 
     rankings = {}
     search_ids = set(public_state.get('author_search_ids', []))
-    if not args.author_sweep_id or degraded:
+    if not args.author_sweep_id:
         tag_results = fetch_terms(
             "Searching", SEARCH_TAGS,
             args.search_workers, args.search_retries, args.search_delay, session,
@@ -593,16 +525,14 @@ def main():
             f"\n--- Phase 2 complete: {len(fresh_novels)} total scraped novels "
             f"({sweep_total} raw sweep results, {sweep_new} new unique) ---\n"
         )
-        if not degraded:
-            search_ids = set(fresh_novels)
-            author_registry.record_search(registry, fresh_novels.values())
+        search_ids = set(fresh_novels)
+        author_registry.record_search(registry, fresh_novels.values())
 
         # ── Phase 3: Scrape rankings ─────────────────────────────────
         print("--- Scraping rankings ---")
         rankings = collect_rankings(session, fetch=scrape_ranking, log=lambda message: print(message, flush=True))
 
-        if not degraded:
-            public_state['author_search_ids'] = sorted(search_ids, key=int)
+        public_state['author_search_ids'] = sorted(search_ids, key=int)
 
     # ── Phase 4: Merge into existing data ────────────────────────
     print(f"\n--- Merging into existing data ---")
@@ -627,41 +557,35 @@ def main():
         except Exception as e:
             print(f"  Warning: Could not load old full data for cover preservation: {e}")
 
-    if degraded:
-        print("Public fallback: retaining account-only metadata and author sweep state.", flush=True)
-        merge_public_fallback(fresh_novels, existing_data, old_full_lookup)
-        if not fresh_novels and not any(rankings.values()):
-            raise RuntimeError("Public fallback yielded no metadata or rankings; publication aborted")
-    else:
-        author_registry.seed_catalog_names(registry, existing_data)
-        intro_authors = set()
-        if not args.author_sweep_id:
-            if args.r19_listing_pages or args.r19_detail_limit:
-                print("\n--- Refreshing public R19 metadata (no auth) ---", flush=True)
-                plan = author_registry.plan_r19_requests(registry, existing_data, old_full_lookup.values(),
-                                                       checked=public_state.get('checked', {}))
-                print(f"R19 request plan: {plan['confirmed_ids']}/{plan['r19_total']} verified author mappings; "
-                      f"{len(plan['authors'])} candidate authors; {plan['unresolved_groups']} unresolved author groups", flush=True)
-                public_state = enrich(session, fresh_novels, existing_data, old_full_lookup, public_state,
-                                      listing_pages=args.r19_listing_pages,
-                                      detail_limit=args.r19_detail_limit, delay=args.r19_delay, detail_ids=plan['detail_ids'])
-            else:
-                print('R19 refresh: author catalogs and targeted missing-author ID resolution; individual metadata refresh disabled.', flush=True)
-            print("\n--- Checking public author catalogs (no auth) ---", flush=True)
-            intro_rows = discover_intro(session, public_state, max_requests=args.intro_requests,
-                                        delay=args.author_delay)
-            intro_authors = author_registry.observe(registry, intro_rows)
-            author_registry.record_live_novels(registry, intro_rows)
-        public_state = enrich_author_catalogs(session, fresh_novels, old_full_lookup, public_state,
-                                              page_limit=args.author_pages, delay=args.author_delay,
-                                              existing=existing_data, registry=registry,
-                                              priority_authors=sorted(intro_authors, key=int), page_size=args.author_page_size,
-                                              resume=bool(args.author_sweep_id), seconds=args.author_seconds,
-                                              workers=args.author_workers, delay_max=args.author_delay_max,
-                                              retries=args.author_retries, resolve_identities=True,
-                                              registry_checkpoint=(lambda: None) if args.dry_run else
-                                                  lambda: author_registry.save(registry_path, registry))
-        author_registry.report_coverage(registry, search_ids)
+    author_registry.seed_catalog_names(registry, existing_data)
+    intro_authors = set()
+    if not args.author_sweep_id:
+        if args.r19_listing_pages or args.r19_detail_limit:
+            print("\n--- Refreshing public R19 metadata (no auth) ---", flush=True)
+            plan = author_registry.plan_r19_requests(registry, existing_data, old_full_lookup.values(),
+                                                   checked=public_state.get('checked', {}))
+            print(f"R19 request plan: {plan['confirmed_ids']}/{plan['r19_total']} verified author mappings; "
+                  f"{len(plan['authors'])} candidate authors; {plan['unresolved_groups']} unresolved author groups", flush=True)
+            public_state = enrich(session, fresh_novels, existing_data, old_full_lookup, public_state,
+                                  listing_pages=args.r19_listing_pages,
+                                  detail_limit=args.r19_detail_limit, delay=args.r19_delay, detail_ids=plan['detail_ids'])
+        else:
+            print('R19 refresh: author catalogs and targeted missing-author ID resolution; individual metadata refresh disabled.', flush=True)
+        print("\n--- Checking public author catalogs (no auth) ---", flush=True)
+        intro_rows = discover_intro(session, public_state, max_requests=args.intro_requests,
+                                    delay=args.author_delay)
+        intro_authors = author_registry.observe(registry, intro_rows)
+        author_registry.record_live_novels(registry, intro_rows)
+    public_state = enrich_author_catalogs(session, fresh_novels, old_full_lookup, public_state,
+                                          page_limit=args.author_pages, delay=args.author_delay,
+                                          existing=existing_data, registry=registry,
+                                          priority_authors=sorted(intro_authors, key=int), page_size=args.author_page_size,
+                                          resume=bool(args.author_sweep_id), seconds=args.author_seconds,
+                                          workers=args.author_workers, delay_max=args.author_delay_max,
+                                          retries=args.author_retries, resolve_identities=True,
+                                          registry_checkpoint=(lambda: None) if args.dry_run else
+                                              lambda: author_registry.save(registry_path, registry))
+    author_registry.report_coverage(registry, search_ids)
 
     # Build lookup: novel_id_str -> index in existing_data
     existing_lookup = {}
@@ -783,8 +707,8 @@ def main():
         if nid not in fresh_novels:
             live_missing += 1
     missing_ratio = live_missing / live_total if live_total else 0.0
-    skip_delete_tagging = degraded or bool(args.author_sweep_id) or (live_total >= MIN_CATALOG and missing_ratio > MAX_MISSING_RATIO)
-    if skip_delete_tagging and not args.author_sweep_id and not degraded:
+    skip_delete_tagging = bool(args.author_sweep_id) or (live_total >= MIN_CATALOG and missing_ratio > MAX_MISSING_RATIO)
+    if skip_delete_tagging and not args.author_sweep_id:
         print(
             f"\n  GUARD TRIPPED: only {live_total - live_missing:,}/{live_total:,} "
             f"live non-R19 novels were re-found "
@@ -799,11 +723,6 @@ def main():
             # Check if it's an R19 novel (age == 19 at index 11)
             idx = existing_lookup[nid]
             entry = existing_data[idx]
-            if degraded:
-                # Do not even pad absent rows in a degraded refresh.
-                stats["preserved_r19" if len(entry) > 11 and account_only(entry[11])
-                      else "preserved_other"] += 1
-                continue
             while len(entry) < 21:
                 entry.append(0)
             age = entry[11] if len(entry) > 11 else 0
@@ -819,12 +738,10 @@ def main():
                 stats["preserved_other"] += 1
 
     # Explicit source deletion notices also apply to retained R19 rows.
-    if not degraded:
-        stats['deleted_tagged'] += author_registry.preserve_deleted_tags(registry, existing_data)['compact']
+    stats['deleted_tagged'] += author_registry.preserve_deleted_tags(registry, existing_data)['compact']
 
     # ── Phase 5: Patch rankings ──────────────────────────────────
-    rank_changes = sum(patch_ranks(novel, rankings) for novel in existing_data
-                       if not degraded or not (len(novel) > 11 and account_only(novel[11])))
+    rank_changes = sum(patch_ranks(novel, rankings) for novel in existing_data)
 
     # ── Summary ──────────────────────────────────────────────────
     print(f"\n{'='*50}")
@@ -855,8 +772,7 @@ def main():
 
     # The full-size covers seen in this scrape, beside the catalog.
     originals = cover_originals.Store(os.path.dirname(data_path))
-    recorded = sum(originals.set(nid, path) for nid, path in SEEN_COVER_ORIGINALS.items()
-                   if not degraded or nid in fresh_novels)
+    recorded = sum(originals.set(nid, path) for nid, path in SEEN_COVER_ORIGINALS.items())
     print(f"Full-size covers: {len(SEEN_COVER_ORIGINALS)} seen, {recorded} new or changed, {originals.save()} files written")
 
     # Save full version with synopses for description extraction
@@ -882,17 +798,14 @@ def main():
         except Exception as e:
             print(f"  Warning: Could not merge old full data: {e}")
 
-    if not degraded:
-        author_registry.preserve_deleted_tags(registry, existing_data, full_novels)
+    author_registry.preserve_deleted_tags(registry, existing_data, full_novels)
     with open(full_path, "w", encoding="utf-8") as f:
         source_names.dump(full_novels, f, ensure_ascii=False)
     print(f"Saved {full_path} ({os.path.getsize(full_path) / 1024 / 1024:.1f} MB)")
-    if not degraded:
-        atomic_json(public_state_path, public_state)
-        author_registry.save(registry_path, registry)
+    atomic_json(public_state_path, public_state)
+    author_registry.save(registry_path, registry)
     if args.author_continuation_file:
-        decision = {"degraded_anonymous": True, "continuation_required": False} if degraded else public_state['author_sweep']
-        atomic_json(args.author_continuation_file, decision)
+        atomic_json(args.author_continuation_file, public_state['author_sweep'])
 
 
 if __name__ == "__main__":
