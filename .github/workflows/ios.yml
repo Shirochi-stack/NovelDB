@@ -51,7 +51,7 @@ concurrency:
 jobs:
   test:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,8 +63,46 @@ jobs:
       - name: Test NpiaKit
         working-directory: ios/NpiaKit
         run: swift test
+      # Keep the release package on this runner. A second macOS job can remain
+      # queued even after tests pass, leaving the release without an IPA.
+      - name: Install XcodeGen for release
+        if: inputs.build_id != ''
+        run: brew install xcodegen
+      - name: Generate release project
+        if: inputs.build_id != ''
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build release IPA for device
+        if: inputs.build_id != ''
+        working-directory: ios
+        env:
+          BUILD_ID: ${{ inputs.build_id }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_LABEL: ${{ inputs.release_label }}
+        run: |
+          stamp=$(bash ci/release_stamp.sh)
+          echo "Stamp: $(echo ${stamp:-none, a development build})"
+          xcodebuild -project NpiaMobile.xcodeproj -scheme NpiaMobile -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" $stamp build
+          bash ci/check_stamp.sh build/Build/Products/Release-iphoneos/NpiaMobile.app/Info.plist
+      - name: Package release IPA
+        if: inputs.build_id != ''
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/NpiaMobile.app Payload/
+          zip -qry NovelDB-unsigned.ipa Payload
+          ls -lh NovelDB-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        if: inputs.build_id != ''
+        with:
+          name: NovelDB-unsigned-ipa
+          path: ios/NovelDB-unsigned.ipa
+          retention-days: 14
 
   ipa:
+    if: inputs.build_id == ''
     runs-on: macos-15
     timeout-minutes: 60
     needs: test
@@ -116,6 +154,7 @@ jobs:
         run: gh release upload "${{ inputs.release_tag }}" ios/NovelDB-unsigned.ipa --clobber --repo "${{ github.repository }}"
 
   simulator-smoke:
+    if: inputs.build_id == ''
     # Installs the app on an iPhone simulator, launches it, and checks it stays up. Crash
     # reports, the app's log, and a screenshot are uploaded either way.
     runs-on: macos-15
@@ -194,6 +233,7 @@ jobs:
           retention-days: 14
 
   update-check:
+    if: inputs.build_id == ''
     # Builds the app with a build number (so it is not a development build), runs it on an iPhone
     # simulator against a local server that answers like GitHub's release downloads
     # (ci/update_fixture.py), and checks what the app reports for each case: a newer build with a
