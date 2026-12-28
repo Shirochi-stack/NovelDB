@@ -3,7 +3,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 
 from noveldb.core.chapter_folder import ChapterWrites, ExportStopped
 
@@ -99,6 +99,13 @@ class EarlyChapters:
             except Exception:
                 pass
 
-    def close(self):
+    def close(self, *, wait=True):
+        if not wait:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+            Thread(target=self._cleanup, name="early-chapters-cleanup", daemon=True).start()
+            return
+        self._cleanup()
+
+    def _cleanup(self):
         self._pool.shutdown(wait=True, cancel_futures=True)
         self._folder.cleanup()

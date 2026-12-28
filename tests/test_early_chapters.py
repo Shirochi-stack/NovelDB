@@ -1,6 +1,7 @@
 """Folder and ZIP chapters are written (and stitched) while the other chapters are still read."""
 from dataclasses import replace
 from io import BytesIO
+from pathlib import Path
 
 from PIL import Image
 
@@ -196,6 +197,78 @@ def test_a_stop_while_chapters_are_read_ends_the_early_stitching(tmp_path):
         assert sum("Stitching chapter" in line for line in messages(job)) == 1
     finally:
         early.close()
+
+
+def test_stop_does_not_wait_for_an_image_request_that_is_still_running():
+    import threading
+    import time
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class Job:
+        _download_cancelled = False
+
+        def _copy_browser_cookies_to_session(self, session):
+            pass
+
+        def _download_image_python(self, url, **options):
+            started.set()
+            release.wait(5)
+            return b"image"
+
+        def _log(self, message):
+            pass
+
+    job = Job()
+    lookahead = ImageLookahead(job, "https://example.test/book", 1)
+    url = "https://example.test/page.png"
+    try:
+        lookahead.offer({"chapterName": "One", "images": [{"url": url}]})
+        assert started.wait(2)
+        job._download_cancelled = True
+        began = time.monotonic()
+        assert lookahead.read(url) is None
+        lookahead.close(wait=False)
+        assert time.monotonic() - began < 0.5
+    finally:
+        release.set()
+    deadline = time.monotonic() + 3
+    while lookahead._folder.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not lookahead._folder.exists()
+
+
+def test_stop_does_not_wait_for_an_early_chapter_worker(tmp_path):
+    import threading
+    import time
+
+    job = make_job(tmp_path, compress=False)
+    started = threading.Event()
+    release = threading.Event()
+
+    def pages(chapter):
+        started.set()
+        release.wait(5)
+        return []
+
+    job._export_images = pages
+    early = EarlyChapters(job, str(tmp_path))
+    folder = Path(early._folder.name)
+    try:
+        early.offer(0, {"chapterName": "One", "contentText": "Text"})
+        assert started.wait(2)
+        job._download_cancelled = True
+        began = time.monotonic()
+        early.close(wait=False)
+        assert time.monotonic() - began < 0.5
+        assert folder.exists()
+    finally:
+        release.set()
+    deadline = time.monotonic() + 3
+    while folder.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not folder.exists()
 
 def test_a_chapters_images_report_their_progress_while_they_come_in(monkeypatch):
     # Before, the log was silent from one chapter line to the next, however long its images took.

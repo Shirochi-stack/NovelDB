@@ -242,7 +242,7 @@ class ExtensionReaderWindow:
         }.get(reason, reason)
         return task['result']
 
-    def _stop_browser(self):
+    def _stop_browser(self, *, cancelled=False):
         process, self.process = self.process, None
         if not process or process.poll() is not None:
             return
@@ -259,11 +259,16 @@ class ExtensionReaderWindow:
                 return True
 
             ctypes.windll.user32.EnumWindows(close, 0)
+        grace = 0.5 if cancelled else 5
         try:
-            process.wait(timeout=5)
+            process.wait(timeout=grace)
         except subprocess.TimeoutExpired:
             process.terminate()
-            process.wait(timeout=5)
+            try:
+                process.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=grace)
 
     def reset_fresh(self):
         """Retry a scrambled session with an empty profile in the same reader slot."""
@@ -291,9 +296,9 @@ class ExtensionReaderWindow:
         finally:
             context.close()
 
-    def close(self):
+    def close(self, *, cancelled=False):
         try:
-            self._stop_browser()
+            self._stop_browser(cancelled=cancelled)
         except Exception as exc:
             self.scraper.log(f'[BKR] Could not close the hidden reader: {exc}')
         if self.server:
@@ -303,8 +308,9 @@ class ExtensionReaderWindow:
         if self.thread:
             self.thread.join(timeout=2)
             self.thread = None
-        try:
-            self._return_cookies()
-        except Exception as exc:
-            self.scraper.log(f'[BKR] Could not save the reader session: {exc}')
+        if not cancelled:
+            try:
+                self._return_cookies()
+            except Exception as exc:
+                self.scraper.log(f'[BKR] Could not save the reader session: {exc}')
         self.profile.cleanup()

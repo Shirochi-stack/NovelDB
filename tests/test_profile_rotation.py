@@ -313,6 +313,49 @@ def test_stop_twice_before_the_output_starts_skips_it(presses, built):
     assert generated == built
 
 
+def test_stopped_download_reports_finished_while_image_worker_is_blocked():
+    import threading
+    import time
+
+    from noveldb.core.external.kpage_images import ImageLookahead
+
+    job, token = _stoppable_job(generate_on_stop=True)
+    job._active_output_formats = ("txt",)
+    data = {"bookname": "Stopped book", "chapterCount": 1,
+            "chapters": [{"name": "One"}]}
+    job._scraper = SimpleNamespace(prepare_download_browser=lambda: None, parse_book=lambda url: data,
+                                   _stop_requested=False)
+    job._apply_scraper_options = lambda: None
+    job._copy_browser_cookies_to_session = lambda session: None
+    started = threading.Event()
+    release = threading.Event()
+
+    def fetch(url, **options):
+        started.set()
+        release.wait(5)
+        return b"image"
+
+    job._download_image_python = fetch
+
+    def stopped_download(*args, **kwargs):
+        images = ImageLookahead(job, "https://example.test/book", 1)
+        job._kpage_images = images
+        images.offer({"chapterName": "One", "images": [{"url": "https://example.test/page.png"}]})
+        assert started.wait(2)
+        job._chapter_results = [{"chapterName": "One", "contentText": "Downloaded"}]
+        token.presses = 2
+        job.stop()
+
+    job._do_download = stopped_download
+    try:
+        began = time.monotonic()
+        ExternalPipelineMixin._do_fetch_and_download(job, "https://example.test/book", 0, 1, False)
+        assert time.monotonic() - began < 0.5
+        assert ("finished", None) in job._msg_queue.messages
+    finally:
+        release.set()
+
+
 def test_one_press_of_stop_says_nothing_about_the_output_without_generate_on_stop():
     job, token = _stoppable_job(generate_on_stop=False)
     token.presses = 2

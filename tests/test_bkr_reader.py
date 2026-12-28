@@ -14,6 +14,61 @@ URL = f"https://020.{DOMAIN}/story"
 PROSE = "그녀는 창문을 열고 조용히 밖을 내다보았다. " * 20
 
 
+def test_cancelled_hidden_reader_close_skips_session_relaunch(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from noveldb.core.external import extension_reader
+
+    monkeypatch.setattr(extension_reader.sys, "platform", "linux")
+    waits = []
+    calls = []
+
+    class Process:
+        pid = 1234
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout):
+            waits.append(timeout)
+            if len(waits) == 1:
+                raise subprocess.TimeoutExpired("reader", timeout)
+
+        def terminate(self):
+            calls.append("terminate")
+
+    window = object.__new__(extension_reader.ExtensionReaderWindow)
+    window.scraper = SimpleNamespace(log=lambda message: calls.append(message))
+    window.process = Process()
+    window.server = None
+    window.thread = None
+    window.profile = SimpleNamespace(cleanup=lambda: calls.append("cleanup"))
+    window._return_cookies = lambda: calls.append("cookies")
+    window.close(cancelled=True)
+
+    assert waits == [0.5, 0.5]
+    assert calls == ["terminate", "cleanup"]
+
+
+def test_bkr_stop_uses_fast_close_for_each_hidden_reader(monkeypatch):
+    from noveldb.core.external import extension_reader
+
+    calls = []
+
+    class Window:
+        def close(self, *, cancelled=False):
+            calls.append(cancelled)
+
+    monkeypatch.setattr(extension_reader, "ExtensionReaderWindow", Window)
+    reader = ExternalScraper()
+    reader._bkr_extension_windows = [Window(), Window()]
+    reader._bkr_extension_window = reader._bkr_extension_windows[0]
+    reader._stop_requested = True
+    reader.close_bkr_reader()
+    assert calls == [True, True]
+
+
 def test_bkr_hidden_reader_leaves_picture_retries_to_chapter_setting(monkeypatch):
     reader = ExternalScraper()
     monkeypatch.setattr(reader, "_bkr_wait", lambda seconds=0: pytest.fail("unexpected fixed wait"))

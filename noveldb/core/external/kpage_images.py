@@ -1,13 +1,13 @@
 """Chapter images downloaded while the chapter lists are still being read."""
 import shutil
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import ExitStack
 from html import unescape
 from pathlib import Path
 from queue import Queue
 from tempfile import TemporaryDirectory
-from threading import Lock, local
+from threading import Lock, Thread, local
 
 import requests
 
@@ -211,7 +211,14 @@ class ImageLookahead:
         future = self._futures.get(url)
         if future is not None:
             try:
-                path = future.result()
+                while True:
+                    if self._job._download_cancelled:
+                        return None
+                    try:
+                        path = future.result(timeout=0.2)
+                        break
+                    except FutureTimeout:
+                        continue
             except Exception:
                 return None
             if path is not None:
@@ -221,7 +228,11 @@ class ImageLookahead:
                     pass
         return None
 
-    def close(self):
+    def close(self, *, wait=True):
+        if not wait:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+            Thread(target=self._stack.close, name="image-lookahead-cleanup", daemon=True).start()
+            return
         self._pool.shutdown(wait=True, cancel_futures=True)
         self._stack.close()
 

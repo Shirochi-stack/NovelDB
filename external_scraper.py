@@ -24649,15 +24649,21 @@ async (items) => {
     _bkr_extension_disabled = False
 
     def close_bkr_reader(self):
+        from noveldb.core.external.extension_reader import ExtensionReaderWindow
+
         extensions, self._bkr_extension_windows = self._bkr_extension_windows, []
         self._bkr_reported_readers = 0
+        cancelled = self._stop_requested
         if self._bkr_extension_window is not None and not any(
                 window is self._bkr_extension_window for window in extensions):
             extensions.append(self._bkr_extension_window)
         self._bkr_extension_window = None
         for extension in extensions:
             try:
-                extension.close()
+                if cancelled and isinstance(extension, ExtensionReaderWindow):
+                    extension.close(cancelled=True)
+                else:
+                    extension.close()
             except Exception as exc:
                 self.log(f'[BKR] Could not close the hidden reader: {exc}')
         window, self._bkr_window = self._bkr_window, None

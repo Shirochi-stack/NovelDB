@@ -1843,11 +1843,11 @@ class ExternalPipelineMixin:
             early = getattr(self, "_early_chapters", None)
             if early:
                 self._early_chapters = None
-                early.close()
+                early.close(wait=not self._download_cancelled)
             lookahead = getattr(self, "_kpage_images", None)
             if lookahead:
                 self._kpage_images = None
-                lookahead.close()
+                lookahead.close(wait=not self._download_cancelled)
             ExternalPipelineMixin._forget_image_owners(self)
             self._log("Finished.")
             self._msg_queue.put(("finished", None))
