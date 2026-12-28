@@ -24357,6 +24357,9 @@ async (items) => {
 
     _BKR_BOT_CHECK_MESSAGE = (
         "The site's verification check blocked the chapter. Download stopped to avoid retrying every episode.")
+    _BKR_SCRAMBLED_MESSAGE = (
+        'The reader returned scrambled text without a recognized picture check. '
+        'Download stopped to avoid retrying every episode.')
 
     @staticmethod
     def _bkr_valid_prose(text):
@@ -24861,16 +24864,24 @@ async (items) => {
         # A successful document load can still leave a failed body request.
         # Retry this episode before the batch advances to the next one.
         failures = getattr(self, '_bkr_failures', 0)
+        scrambled_attempts = 0
         for attempt in range(2):
             if not self._bkr_wait():
                 return None
             self._bkr_rate_limited = False
+            self._bkr_scrambled_text = False
             result = self._bkr_load_chapter(url, name, page or self._page)
             if result:
                 self._bkr_failures = 0
                 return result
             if self._stop_requested or self.abort_reason:
                 return None
+            if self._bkr_scrambled_text:
+                scrambled_attempts += 1
+                if scrambled_attempts == 2:
+                    self.abort_reason = self._BKR_SCRAMBLED_MESSAGE
+                    self.log(f'[BKR] {name}: {self.abort_reason}')
+                    return None
             if self._bkr_rate_limited and attempt:
                 self.abort_reason = self._BKR_LIMIT_MESSAGE
                 self.log(f'[BKR] {name}: {self.abort_reason}')
@@ -24900,6 +24911,7 @@ async (items) => {
         self.log(f'[BKR] HTTP 429 on {kind}; a retry will wait at least {seconds}s if needed.')
 
     def _bkr_load_chapter(self, url, name, target):
+        self._bkr_scrambled_text = False
         origin = urllib.parse.urlsplit(url)
         pattern = f'{origin.scheme}://{origin.netloc}/**'
         handler = self._bkr_reader_request
@@ -24995,7 +25007,13 @@ async (items) => {
                 self.abort_reason = self._BKR_BOT_CHECK_MESSAGE
                 self.log(f'[BKR] {name}: {self.abort_reason}')
                 return None
-            reason = 'unreadable reader text' if any(p.get('text') for p in previous or []) else 'empty reader'
+            text = '\n'.join(p.get('text', '') for p in previous or [])
+            if text:
+                from noveldb.core.engines.generic import scrambled_hangul
+
+                self._bkr_scrambled_text = scrambled_hangul(text)
+            reason = ('scrambled reader text; no picture check detected' if self._bkr_scrambled_text
+                      else 'unreadable reader text' if text else 'empty reader')
             self.log(f'[BKR] {name}: {reason} after waiting for the chapter.')
         except Exception as exc:
             if self._bkr_window and target.is_closed():

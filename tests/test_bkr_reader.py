@@ -202,6 +202,29 @@ def test_bkr_bot_check_stops_the_download_instead_of_retrying(monkeypatch):
         browser.close()
 
 
+def test_bkr_scrambled_reader_stops_after_one_episode(monkeypatch):
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        reader = ExternalScraper()
+        monkeypatch.setattr(reader, "_bkr_wait", lambda *args: True)
+        monkeypatch.setattr(page, "wait_for_timeout", lambda ms: None)
+        loads = []
+
+        def respond(route):
+            loads.append(route.request.url)
+            route.fulfill(content_type="text/html; charset=utf-8", body=(
+                '<article class="novel-reader"><p>' + "\uD7A3" * 500 + '</p></article>'))
+
+        page.route("**/*", respond)
+        assert reader._bkr_parse_chapter(URL + "/1-ep-1", "1", page) is None
+        assert reader.abort_reason == reader._BKR_SCRAMBLED_MESSAGE
+        assert reader._bkr_parse_chapter(URL + "/1-ep-2", "2", page) is None
+        assert len(loads) == 2
+        browser.close()
+
+
 def test_bkr_verification_limit_waits_before_retry(monkeypatch):
     reader = ExternalScraper()
     clock = [100.0]
