@@ -17,6 +17,12 @@ function evaluate(value, context) {
     return JSON.parse(JSON.stringify(result, data.replacer));
 }
 
+test('ios release package uses the Intel runner while push tests keep their runner', () => {
+    const runner = workflow('ios').jobs.test['runs-on'];
+    assert.equal(evaluate(runner, { inputs: { build_id: '1000' } }), 'macos-15-intel');
+    assert.equal(evaluate(runner, { inputs: { build_id: '' } }), 'macos-15');
+});
+
 test('reproduces the original string-valued worker input failure before conversion', () => {
     assert.equal(typeof evaluate('${{ inputs.workers || 4 }}', { inputs: { workers: '4' } }), 'string');
     assert.equal(typeof evaluate('${{ inputs.workers || 4 }}', { inputs: {} }), 'number');
