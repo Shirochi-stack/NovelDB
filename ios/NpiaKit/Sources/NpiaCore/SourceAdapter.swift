@@ -96,6 +96,11 @@ public extension SourceAdapter {
     static func canonicalURL(_ url: URL) -> URL { url }
 
     func parseChapters(_ refs: [ChapterRef], book: BookInfo, context: SourceContext) async throws -> [ChapterResult] {
+        try await parseChaptersParallel(refs, book: book, context: context)
+    }
+
+    /// Start every available worker before applying each slot's later chapter delay.
+    func parseChaptersParallel(_ refs: [ChapterRef], book: BookInfo, context: SourceContext) async throws -> [ChapterResult] {
         let shared = context.shared(for: Self.id)
         let limit = max(1, shared.threads)
         var results = [ChapterResult?](repeating: nil, count: refs.count)

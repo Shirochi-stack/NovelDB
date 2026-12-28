@@ -59,9 +59,18 @@ public struct ReaderAdapter: SourceAdapter {
         return try await session.chapter(ref)
     }
 
-    /// Sites no built-in scraper knows: the rate-limit pause is kept between chapter starts across all threads.
+    /// Picture readers use all selected workers at once; other unknown sites space request starts.
     public func parseChapters(_ refs: [ChapterRef], book: BookInfo, context: SourceContext) async throws -> [ChapterResult] {
-        try await parseChaptersSpaced(refs, book: book, context: context)
+        if Self.needsSpacedStarts(book.url) {
+            return try await parseChaptersSpaced(refs, book: book, context: context)
+        }
+        return try await parseChaptersParallel(refs, book: book, context: context)
+    }
+
+    static func needsSpacedStarts(_ url: URL) -> Bool {
+        let domain = "\u{62}\u{6f}\u{6f}\u{6b}\u{6b}\u{6f}\u{72}.com"
+        let host = url.host?.lowercased() ?? ""
+        return host != domain && !host.hasSuffix(".\(domain)")
     }
 }
 

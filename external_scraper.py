@@ -25815,7 +25815,7 @@ async (items) => {
             parts = window.read(url)
         return parts
 
-    def _bkr_parallel_chapters(self, batch_info, interval, interval_max, report_success):
+    def _bkr_parallel_chapters(self, batch_info, report_success):
         """Read a batch with one independent hidden reader per active worker."""
         if not self._playwright or self._bkr_extension_disabled:
             return None
@@ -25841,11 +25841,6 @@ async (items) => {
             self.log(f'[BKR] Active hidden readers: {count}.')
             self._bkr_reported_readers = count
 
-        launch_delays = [0.0]
-        for _ in range(1, len(batch_info)):
-            launch_delays.append(launch_delays[-1] +
-                                 self._random_interval_delay(interval, interval_max))
-        started = time.monotonic()
         stop_scheduling = threading.Event()
         results = [None] * len(batch_info)
         errors = {}
@@ -25853,10 +25848,6 @@ async (items) => {
         def lane(slot, window):
             completed = []
             for index in range(slot, len(batch_info), len(windows)):
-                if stop_scheduling.is_set() or self._stop_requested:
-                    break
-                if not self._bkr_wait(max(0, started + launch_delays[index] - time.monotonic())):
-                    break
                 if stop_scheduling.is_set() or self._stop_requested:
                     break
                 chapter = batch_info[index]
@@ -25940,7 +25931,7 @@ async (items) => {
         if self._book_data and self._book_data.get('_bkr'):
             if len(batch_info) > 1:
                 parallel = self._bkr_parallel_chapters(
-                    batch_info, interval, interval_max, report_success)
+                    batch_info, report_success)
                 if parallel is not None:
                     return parallel
             results = [None] * len(batch_info)

@@ -351,6 +351,34 @@ def test_bkr_hidden_readers_process_a_batch_concurrently(monkeypatch):
     assert all(window.closed for window in created)
 
 
+def test_bkr_hidden_readers_start_together_with_a_long_batch_interval(monkeypatch):
+    import threading
+    from noveldb.core.external import extension_reader
+
+    together = threading.Barrier(4)
+
+    class FakeWindow:
+        def __init__(self, _scraper):
+            self.last_error = ''
+            self.fresh = True
+
+        def read(self, _url):
+            together.wait(timeout=2)
+            return [{'text': PROSE}]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(extension_reader, 'ExtensionReaderWindow', FakeWindow)
+    reader = ExternalScraper()
+    reader._book_data = {'_bkr': True}
+    reader._playwright = object()
+    chapters = [{'url': URL + f'/{i}-ep-{i}', 'name': str(i)} for i in range(1, 5)]
+    result = reader.parse_chapter_batch(chapters, interval=3, interval_max=7)
+    assert [chapter['chapterName'] for chapter in result] == ['1', '2', '3', '4']
+    reader.close_bkr_reader()
+
+
 def test_bkr_hidden_reader_bridge_accepts_only_the_current_episode():
     import threading
     from noveldb.core.external.extension_reader import ExtensionReaderWindow

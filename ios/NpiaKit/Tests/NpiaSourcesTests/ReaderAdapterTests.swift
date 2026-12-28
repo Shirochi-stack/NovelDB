@@ -5,6 +5,13 @@ import NpiaCore
 final class ReaderAdapterTests: XCTestCase {
     // MARK: - Loading and matching
 
+    func testPictureReaderStartsSelectedWorkersTogether() {
+        let domain = "\u{62}\u{6f}\u{6f}\u{6b}\u{6b}\u{6f}\u{72}.com"
+        XCTAssertFalse(ReaderAdapter.needsSpacedStarts(URL(string: "https://028.\(domain)/story")!))
+        XCTAssertTrue(ReaderAdapter.needsSpacedStarts(URL(string: "https://example.org/story")!))
+        XCTAssertTrue(ReaderAdapter.needsSpacedStarts(URL(string: "https://\(domain).example.org/story")!))
+    }
+
     func testRulesBundleLoadsInJavaScriptCore() throws {
         let runtime = try ReaderRuntime(http: FixtureHTTP([:]))
         XCTAssertEqual(runtime.evaluate("typeof window.__ND_getRule"), "function")

@@ -66,15 +66,23 @@ class ReaderAdapter : SourceAdapter {
     override suspend fun parseChapter(ref: ChapterRef, book: BookInfo, context: SourceContext): ChapterResult =
         ReaderSessions.session(book, context).chapter(ref)
 
-    /** Sites no built-in scraper knows: the rate-limit pause is kept between chapter starts across all threads. */
+    /** Picture readers use all selected workers at once; other unknown sites space request starts. */
     override suspend fun parseChapters(refs: List<ChapterRef>, book: BookInfo, context: SourceContext): List<ChapterResult> =
-        parseConcurrently(refs, context, spaced = true) { ref -> parseChapter(ref, book, context) }
+        parseConcurrently(refs, context, spaced = readerNeedsSpacedStarts(book.url)) {
+            ref -> parseChapter(ref, book, context)
+        }
 
     private fun webToEpubLists(url: String): Boolean {
         val scheme = runCatching { URI(url.trim()).scheme }.getOrNull()?.lowercase()
         if (scheme != "http" && scheme != "https") return false
         return RuleEngines.store.current(RuleEngine.WEBTOEPUB)?.knows(url) == true
     }
+}
+
+internal fun readerNeedsSpacedStarts(url: String): Boolean {
+    val domain = "\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com"
+    val host = runCatching { URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+    return host != domain && !host.endsWith(".$domain")
 }
 
 /**

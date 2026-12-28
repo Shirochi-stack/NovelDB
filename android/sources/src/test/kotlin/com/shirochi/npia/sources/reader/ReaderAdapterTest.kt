@@ -28,6 +28,14 @@ class ReaderAdapterTest {
     // Loading and matching
 
     @Test
+    fun pictureReaderStartsSelectedWorkersTogether() {
+        val domain = "\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com"
+        assertFalse(readerNeedsSpacedStarts("https://028.$domain/story"))
+        assertTrue(readerNeedsSpacedStarts("https://example.org/story"))
+        assertTrue(readerNeedsSpacedStarts("https://$domain.example.org/story"))
+    }
+
+    @Test
     fun rulesBundleLoadsInQuickJs() {
         val runtime = ReaderRuntime.createBlocking(FixtureHttp(emptyMap()))
         try {
