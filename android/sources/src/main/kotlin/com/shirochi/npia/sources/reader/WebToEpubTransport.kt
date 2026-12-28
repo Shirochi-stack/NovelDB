@@ -2,7 +2,6 @@ package com.shirochi.npia.sources.reader
 
 import com.shirochi.npia.core.HttpFetching
 import com.shirochi.npia.core.HttpRequest
-import com.shirochi.npia.core.LocalResponse
 import com.shirochi.npia.core.SharedCookies
 import com.shirochi.npia.core.WebEngineProviding
 import com.shirochi.npia.core.WebLoadState
@@ -34,7 +33,7 @@ internal object WebToEpubTransport {
         val reply = try {
             val details = Json.parseToJsonElement(requestJson) as? JsonObject ?: return error("the request is not an object")
             if (details.string("op") == "cookie") return cookieReply(details)
-            if (details.string("op") == "window") return windowScript(details, web, http)
+            if (details.string("op") == "window") return windowScript(details, web)
             val request = request(details) ?: return error("invalid URL ${details.string("url").orEmpty()}")
             val response = http.send(request)
             buildJsonObject {
@@ -61,7 +60,7 @@ internal object WebToEpubTransport {
      * promises awaited). Replies `{value}` or `{error}`. An empty script is a warm-up visit: the
      * app's pages already carry the site's cookies.
      */
-    private suspend fun windowScript(details: JsonObject, web: WebEngineProviding?, http: HttpFetching): String {
+    private suspend fun windowScript(details: JsonObject, web: WebEngineProviding?): String {
         val url = details.string("url").orEmpty()
         val script = details.string("script").orEmpty()
         if (url.isEmpty()) return error("no address")
@@ -82,21 +81,6 @@ internal object WebToEpubTransport {
                         ?: error("picture model unavailable")
                 }
                 page.addInitScript("window.__npiaSymbolVision = request => window.__npia_gm_xmlhttp_request({...request,op:'symbolVision'});")
-                // WebView still sends Android client hints with a custom user agent.
-                // Load just the episode document via the shared cookie-aware client.
-                val episode = java.net.URI(url)
-                if (episode.scheme == "https" && Regex("/[0-9]+-ep-[\\w-]+/?$").containsMatchIn(episode.path)) {
-                    val response = http.send(HttpRequest(url, headers = mapOf(
-                        "User-Agent" to agent, "Accept" to "text/html", "Accept-Language" to "ko-KR,ko;q=0.9",
-                    )))
-                    if (response.status != 200) return error("BKR: HTTP ${response.status}")
-                    val final = java.net.URI(response.url)
-                    if (final.scheme != episode.scheme || final.authority != episode.authority || final.path != episode.path)
-                        return error("BKR: redirected away from the episode")
-                    page.serveLocal(episode.toASCIIString().substringBefore('#')) { path, _ ->
-                        if (path.isEmpty()) LocalResponse("text/html", response.body) else null
-                    }
-                }
             }
             details.string("preload")?.takeIf { it.isNotBlank() }?.let { page.addInitScript(it) }
             page.load(url, WebLoadState.DOM_CONTENT_LOADED, WINDOW_SECONDS)

@@ -235,6 +235,7 @@ def test_bkr_hidden_reader_refreshes_a_scrambled_session(monkeypatch):
             self.fresh = fresh
             self.last_error = ''
             self.closed = False
+            self.reset_count = 0
             created.append(self)
 
         def read(self, _url):
@@ -246,16 +247,66 @@ def test_bkr_hidden_reader_refreshes_a_scrambled_session(monkeypatch):
         def close(self):
             self.closed = True
 
+        def reset_fresh(self):
+            self.fresh = True
+            self.last_error = ''
+            self.reset_count += 1
+
     monkeypatch.setattr(extension_reader, 'ExtensionReaderWindow', FakeWindow)
     reader = ExternalScraper()
     reader._playwright = object()
     chapter = reader._bkr_parse_chapter(URL + '/1-ep-1', '1')
     assert chapter['contentText'] == PROSE
     assert not reader.abort_reason
-    assert [window.fresh for window in created] == [False, True]
-    assert created[0].closed
+    assert len(created) == 1 and created[0].fresh
+    assert created[0].reset_count == 1
     reader.close_bkr_reader()
-    assert created[1].closed
+    assert created[0].closed
+
+
+def test_bkr_hidden_readers_process_a_batch_concurrently(monkeypatch):
+    import threading
+    from noveldb.core.external import extension_reader
+
+    together = threading.Barrier(3)
+    created = []
+
+    class FakeWindow:
+        def __init__(self, _scraper, *, fresh=False):
+            self.fresh = fresh
+            self.last_error = ''
+            self.closed = False
+            created.append(self)
+
+        def read(self, _url):
+            if not self.fresh:
+                together.wait(timeout=3)
+                self.last_error = ExternalScraper._BKR_SCRAMBLED_MESSAGE
+                return None
+            return [{'text': PROSE}]
+
+        def reset_fresh(self):
+            self.fresh = True
+            self.last_error = ''
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(extension_reader, 'ExtensionReaderWindow', FakeWindow)
+    reader = ExternalScraper()
+    reader._book_data = {'_bkr': True}
+    reader._playwright = object()
+    chapters = [{'url': URL + f'/{i}-ep-{i}', 'name': str(i)} for i in range(1, 4)]
+    reported = []
+    result = reader.parse_chapter_batch(
+        chapters, interval=0, interval_max=0,
+        success_callback=lambda index, chapter: reported.append((index, chapter['chapterName'])))
+    assert [chapter['chapterName'] for chapter in result] == ['1', '2', '3']
+    assert sorted(reported) == [(0, '1'), (1, '2'), (2, '3')]
+    assert len(created) == 3 and all(window.fresh for window in created)
+    assert not reader.abort_reason
+    reader.close_bkr_reader()
+    assert all(window.closed for window in created)
 
 
 def test_bkr_hidden_reader_bridge_accepts_only_the_current_episode():
@@ -346,7 +397,7 @@ def test_bkr_mobile_recovers_stalled_list_and_reader(platform):
         assert [c["name"] for c in book["chapters"]] == ["1\ud654", "2\ud654"]
         data = json.loads(page.evaluate("c => window.__GEN_parseChapter(c)", book["chapters"][0]))
         assert PROSE.strip() in data["contentText"]
-        assert page.evaluate("delays.includes(7000) && delays.includes(3000)")
+        assert page.evaluate("delays.includes(3000) && !delays.includes(7000)")
         browser.close()
 
 
@@ -374,6 +425,64 @@ def test_bkr_mobile_reports_verification_instead_of_incomplete_list(platform):
         page.add_script_tag(content=bundle.read_text(encoding="utf-8"))
         result = json.loads(page.evaluate("() => window.__GEN_parseBook(location.href)"))
         assert result["error"] == "Reader verification is required before the episode list is available."
+        browser.close()
+
+
+def test_bkr_mobile_reads_live_pages_concurrently_without_a_decoy_fetch():
+    from pathlib import Path
+    api = pytest.importorskip('playwright.sync_api')
+    bundle = (Path(__file__).resolve().parents[1] / 'scripts/generic/generic-lib.js')
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route('**/*', lambda route: route.fulfill(body='<main></main>', content_type='text/html'))
+        page.goto(URL)
+        page.add_script_tag(content=bundle.read_text(encoding='utf-8'))
+        result = page.evaluate("""async ({base, prose}) => {
+            let active = 0, peak = 0;
+            const operations = [];
+            window.__GEN_transport = async request => {
+                operations.push(request.op);
+                active++;
+                peak = Math.max(peak, active);
+                await new Promise(resolve => setTimeout(resolve, 40));
+                active--;
+                return {value: '<article class="novel-reader"><p>' + prose + '</p></article>'};
+            };
+            const chapters = await Promise.all([1, 2, 3].map(index =>
+                window.__GEN_parseChapter({url: base + '/' + index + '-ep-' + index,
+                    name: String(index), bookUrl: base})));
+            return {peak, operations, chapters: chapters.map(JSON.parse)};
+        }""", {'base': URL, 'prose': PROSE})
+        assert result['peak'] == 3
+        assert result['operations'] == ['window'] * 3
+        assert [chapter['contentText'] for chapter in result['chapters']] == [PROSE.strip()] * 3
+        browser.close()
+
+
+def test_bkr_mobile_limit_in_one_episode_does_not_fail_another():
+    from pathlib import Path
+    api = pytest.importorskip('playwright.sync_api')
+    bundle = (Path(__file__).resolve().parents[1] / 'scripts/generic/generic-lib.js')
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route('**/*', lambda route: route.fulfill(body='<main></main>', content_type='text/html'))
+        page.goto(URL)
+        page.add_script_tag(content=bundle.read_text(encoding='utf-8'))
+        result = page.evaluate("""async ({base, prose}) => {
+            const original = window.setTimeout;
+            window.setTimeout = (callback, ms, ...args) => ms >= 60000
+                ? queueMicrotask(() => callback(...args)) : original(callback, ms, ...args);
+            window.__GEN_transport = async request => request.url.includes('/1-ep-1')
+                ? {value: 'BKR:429'}
+                : {value: '<article class="novel-reader"><p>' + prose + '</p></article>'};
+            return await Promise.all([1, 2].map(index =>
+                window.__GEN_parseChapter({url: base + '/' + index + '-ep-' + index,
+                    name: String(index), bookUrl: base}).then(JSON.parse)));
+        }""", {'base': URL, 'prose': PROSE})
+        assert 'temporarily limited' in result[0]['error']
+        assert result[1]['contentText'] == PROSE.strip()
         browser.close()
 
 

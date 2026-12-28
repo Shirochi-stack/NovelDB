@@ -356,6 +356,7 @@ class ExternalScraper(SiteEnginesMixin):
         self._floo_pages = []    # Reused Floo reader pages
         self._book_data = None
         self._book_url = None     # Stored for initialising worker pages
+        self._bkr_extension_windows = []
         self._ntk_api_state = None
         self._ntk_browser_fallback = False
         self._ntk_spa_origin = None
@@ -24632,8 +24633,13 @@ async (items) => {
     _bkr_extension_disabled = False
 
     def close_bkr_reader(self):
-        extension, self._bkr_extension_window = self._bkr_extension_window, None
-        if extension:
+        extensions, self._bkr_extension_windows = self._bkr_extension_windows, []
+        self._bkr_reported_readers = 0
+        if self._bkr_extension_window is not None and not any(
+                window is self._bkr_extension_window for window in extensions):
+            extensions.append(self._bkr_extension_window)
+        self._bkr_extension_window = None
+        for extension in extensions:
             try:
                 extension.close()
             except Exception as exc:
@@ -24874,10 +24880,8 @@ async (items) => {
                 if (not parts and not self._bkr_extension_window.fresh and
                         self._bkr_extension_window.last_error == self._BKR_SCRAMBLED_MESSAGE):
                     self.log('[BKR] Refreshing the reader session after scrambled text.')
-                    previous, self._bkr_extension_window = self._bkr_extension_window, None
-                    previous.close()
                     try:
-                        self._bkr_extension_window = ExtensionReaderWindow(self, fresh=True)
+                        self._bkr_extension_window.reset_fresh()
                         parts = self._bkr_extension_window.read(url)
                     except Exception as exc:
                         self.abort_reason = f'Could not refresh the reader session: {exc}'
@@ -25799,6 +25803,95 @@ async (items) => {
 
         return data
 
+    def _bkr_parallel_chapters(self, batch_info, interval, interval_max, report_success):
+        """Read a batch with one independent hidden reader per active worker."""
+        if not self._playwright or self._bkr_extension_disabled:
+            return None
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from noveldb.core.external.extension_reader import ExtensionReaderWindow
+
+        windows = self._bkr_extension_windows
+        if self._bkr_extension_window is not None and not any(
+                window is self._bkr_extension_window for window in windows):
+            windows.append(self._bkr_extension_window)
+        while len(windows) < len(batch_info):
+            try:
+                windows.append(ExtensionReaderWindow(self))
+            except Exception as exc:
+                self.log(f'[BKR] Could not prepare another hidden reader: {exc}')
+                break
+        if not windows:
+            self._bkr_extension_disabled = True
+            return None
+        self._bkr_extension_window = windows[0]
+        count = min(len(windows), len(batch_info))
+        if count != getattr(self, '_bkr_reported_readers', 0):
+            self.log(f'[BKR] Active hidden readers: {count}.')
+            self._bkr_reported_readers = count
+
+        launch_delays = [0.0]
+        for _ in range(1, len(batch_info)):
+            launch_delays.append(launch_delays[-1] +
+                                 self._random_interval_delay(interval, interval_max))
+        started = time.monotonic()
+        stop_scheduling = threading.Event()
+        results = [None] * len(batch_info)
+        errors = {}
+
+        def lane(slot, window):
+            completed = []
+            for index in range(slot, len(batch_info), len(windows)):
+                if stop_scheduling.is_set() or self._stop_requested:
+                    break
+                if not self._bkr_wait(max(0, started + launch_delays[index] - time.monotonic())):
+                    break
+                if stop_scheduling.is_set() or self._stop_requested:
+                    break
+                chapter = batch_info[index]
+                name = chapter.get('fullName') or chapter.get('name', '')
+                if '본문 미확보' in name:
+                    completed.append((index, {'chapterName': name, '_locked': True}, ''))
+                    continue
+                began = time.perf_counter()
+                error = ''
+                try:
+                    parts = window.read(chapter['url'])
+                    if (not parts and not window.fresh and
+                            window.last_error == self._BKR_SCRAMBLED_MESSAGE):
+                        self.log('[BKR] Refreshing a reader session after scrambled text.')
+                        window.reset_fresh()
+                        parts = window.read(chapter['url'])
+                    result = self._bkr_build_chapter(name, parts or [])
+                    if result and getattr(self, 'chapter_timing', False):
+                        result['_scrape_seconds'] = time.perf_counter() - began
+                    if not result:
+                        error = window.last_error or self._BKR_SCRAMBLED_MESSAGE
+                except Exception as exc:
+                    result = None
+                    error = f'Could not read the episode in its hidden reader: {exc}'
+                completed.append((index, result, error))
+                if error:
+                    stop_scheduling.set()
+                    break
+            return completed
+
+        with ThreadPoolExecutor(max_workers=min(len(windows), len(batch_info))) as pool:
+            futures = [pool.submit(lane, slot, window) for slot, window in
+                       enumerate(windows[:len(batch_info)])]
+            for future in as_completed(futures):
+                for index, result, error in future.result():
+                    results[index] = result
+                    if error:
+                        errors[index] = error
+                    else:
+                        report_success(index, result)
+        if errors:
+            self.abort_reason = next((error for error in errors.values()
+                                      if error == self._BKR_LIMIT_MESSAGE),
+                                     errors[min(errors)])
+            self.log(f'[BKR] {batch_info[min(errors)].get("name", "Episode")}: {self.abort_reason}')
+        return results
+
     def parse_chapter_batch(self, batch_info, interval=0.5,
                             _skip_sfc_app=False, success_callback=None,
                             interval_max=None):
@@ -25838,6 +25931,11 @@ async (items) => {
                 pass
 
         if self._book_data and self._book_data.get('_bkr'):
+            if len(batch_info) > 1:
+                parallel = self._bkr_parallel_chapters(
+                    batch_info, interval, interval_max, report_success)
+                if parallel is not None:
+                    return parallel
             results = [None] * len(batch_info)
             for i, chapter in enumerate(batch_info):
                 if self._stop_requested or self.abort_reason:

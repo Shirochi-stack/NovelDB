@@ -413,9 +413,24 @@ jobs:
           txt=$(find live -name '*.txt' ! -name 'live-download-report.txt' | head -1)
           [ -n "$epub" ] && [ -n "$txt" ] || { echo "::error::The EPUB or TXT file is missing"; ls -la live; exit 1; }
           ls -l "$epub" "$txt"
-          echo "--- TXT"; head -c 2000 "$txt"; echo
           size=$(wc -c < "$txt" | tr -d " ")
           [ "$size" -gt 3000 ] || { echo "::error::The TXT file has only $size bytes"; exit 1; }
+          python3 - "$txt" <<'PY'
+          import os
+          from pathlib import Path
+          import sys
+          from urllib.parse import urlsplit
+
+          domain = "\u0062\u006f\u006f\u006b\u006b\u006f\u0072.com"
+          host = (urlsplit(os.environ["LIVE_URL"]).hostname or "").lower()
+          if host == domain or host.endswith("." + domain):
+              text = Path(sys.argv[1]).read_text(encoding="utf-8")
+              syllables = [ord(char) - 0xac00 for char in text if "\uac00" <= char <= "\ud7a3"]
+              ratio = sum(code % 28 != 0 for code in syllables) / max(1, len(syllables))
+              print(f"BKR readable text check: {len(syllables)} syllables, final ratio {ratio:.3f}")
+              if len(syllables) < 500 or ratio > .8:
+                  raise SystemExit("::error::The reader text is missing or scrambled")
+          PY
           unzip -l "$epub"
       - uses: actions/upload-artifact@v4
         if: always()

@@ -404,7 +404,7 @@ internal class AndroidWebPage(
         const val WIDTH = 1280
         const val HEIGHT = 2000
         const val POLL_MS = 250
-        const val SCRIPT_TIMEOUT_MS = 60_000
+        const val SCRIPT_TIMEOUT_MS = 120_000
     }
 }
 

@@ -16,7 +16,7 @@ try {
 
 const GEN_API = 1;
 const nativeFetch = window.fetch.bind(window);
-let bkrLimited = false;
+const bkrLimited = new Set();
 
 const CHAPTER_WORDS = new RegExp(
     "(chapter|chap\\b|ch\\.?\\s*\\d|episode|ep\\.?\\s*\\d|\\bpart\\s*\\d|prologue|epilogue|side ?story|extra|" +
@@ -126,7 +126,7 @@ async function renderedPage(url) {
         shown = await window.__noveldb_async.wait(shown.pending);
     }
     if (bkr && (shown?.value === "BKR:429" || /HTTP 429/.test(shown?.error || ""))) {
-        bkrLimited = true;
+        bkrLimited.add(url);
         await bkrCooldown();
         return null;
     }
@@ -176,7 +176,7 @@ async function load(url, referer, extra) {
             : new TextEncoder().encode(result.responseText || "");
     }
     if (status === 429 && isBkr(url)) {
-        bkrLimited = true;
+        bkrLimited.add(url);
         await bkrCooldown(headers.match(/^retry-after:\s*(\d+)/im)?.[1]);
         // Let the episode reader own both rendered attempts and their delay.
         if (carrier && /\/\d+-ep-[\w-]+\/?$/.test(new URL(url).pathname))
@@ -3097,7 +3097,7 @@ async function waitForBkrReader(url, scrambled, displacement) {
     const expected = path(url);
     let last = "";
     let attemptedImage = null, submitted = false, refreshed = 0;
-    for (let i = 0; i < 96; i++) {
+    for (let i = 0; i < 360; i++) {
         if (location.origin !== new URL(url).origin || path(location.href) !== expected) return "";
         const article = document.querySelector("article.novel-reader, .novel-reader-wrap article, .novel-reader");
         if (article) {
@@ -3218,7 +3218,20 @@ function bkrProse(doc, base, name) {
 async function chapter(item, listedOnly) {
     let url = acqqChapter(asuraAddress(webtoonsDesktop(dm5Desktop(item.url || ""))));
     let name = item.fullName || item.name || "";
-    if (isBkr(url)) bkrLimited = false;
+    if (isBkr(url) && !listedOnly) {
+        // Read the live hidden page directly. A separate HTTP fetch can receive
+        // scrambled text while the page itself is waiting for a picture check.
+        bkrLimited.delete(url);
+        for (let attempt = 0; attempt < 2; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 3000));
+            const shown = await renderedPage(url);
+            const result = shown && bkrProse(parse(shown.html), shown.url, name);
+            if (result) return result;
+            if (bkrLimited.has(url)) break;
+        }
+        return failure(bkrLimited.has(url) ? "BKR: reader verification is temporarily limited after a retry" :
+            "BKR: missing or unreadable chapter prose");
+    }
     let loaded = await load(url, item.bookUrl || location.href);
     let read = { doc: parse(loaded.html), url: loaded.url };
     if (listedOnly) {
@@ -3229,16 +3242,6 @@ async function chapter(item, listedOnly) {
                     images: [], comic: true, imageReferer: read.url, imageFallback: true};
         }
         return failure("the chapter page did not list its images");
-    }
-    if (isBkr(url)) {
-        let result = bkrProse(read.doc, read.url, name);
-        for (let attempt = 0; !result && attempt < 2; attempt++) {
-            if (attempt) await new Promise(resolve => setTimeout(resolve, 3000));
-            const shown = await renderedPage(url);
-            if (shown) result = bkrProse(parse(shown.html), shown.url, name);
-        }
-        return result || failure(bkrLimited ? "BKR: reader verification is temporarily limited after a retry" :
-            "BKR: missing or unreadable chapter prose");
     }
     let manga = await dm5MangaChapter(loaded.html, read.url);
     if (manga == null && webtoonsTitle(read.url)) {

@@ -42,6 +42,7 @@ class ExtensionReaderWindow:
         self.fresh = fresh
         self.profile = tempfile.TemporaryDirectory(prefix='nd-bkr-reader-', ignore_cleanup_errors=True)
         self.root = Path(self.profile.name)
+        self.profile_path = self.root / 'profile'
         self.process = None
         self.server = None
         self.thread = None
@@ -79,7 +80,7 @@ class ExtensionReaderWindow:
         if not cookies:
             return
         context = self.scraper._playwright.chromium.launch_persistent_context(
-            str(self.root / 'profile'), executable_path=self.binary, headless=True)
+            str(self.profile_path), executable_path=self.binary, headless=True)
         try:
             context.add_cookies(cookies)
         finally:
@@ -190,7 +191,7 @@ class ExtensionReaderWindow:
         return {}
 
     def _launch(self, url: str):
-        args = [self.binary, '--user-data-dir=' + str(self.root / 'profile'),
+        args = [self.binary, '--user-data-dir=' + str(self.profile_path),
                 '--disable-extensions-except=' + str(self.root / 'extension'),
                 '--load-extension=' + str(self.root / 'extension'),
                 '--no-first-run', '--no-default-browser-check', '--disable-background-mode',
@@ -264,12 +265,19 @@ class ExtensionReaderWindow:
             process.terminate()
             process.wait(timeout=5)
 
+    def reset_fresh(self):
+        """Retry a scrambled session with an empty profile in the same reader slot."""
+        self._stop_browser()
+        self.profile_path = self.root / ('profile-fresh-' + secrets.token_hex(4))
+        self.fresh = True
+        self.last_error = ''
+
     def _return_cookies(self):
         destination = self.scraper._context
-        if not destination or not (self.root / 'profile').exists():
+        if not destination or not self.profile_path.exists():
             return
         context = self.scraper._playwright.chromium.launch_persistent_context(
-            str(self.root / 'profile'), executable_path=self.binary, headless=True)
+            str(self.profile_path), executable_path=self.binary, headless=True)
         try:
             cookies = [cookie for cookie in context.cookies()
                        if self.scraper._is_bkr('https://' + cookie.get('domain', '').lstrip('.'))]
