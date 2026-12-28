@@ -24215,6 +24215,18 @@ async (items) => {
     _BKR_LIMIT_MESSAGE = (
         "The episode's reader is showing a temporary verification limit. "
         "The book page may still open; retry the episode later.")
+    _BKR_PICTURE_MESSAGE = 'Could not match the reader picture check.'
+    _BKR_SCRAMBLED_MESSAGE = 'The reader returned scrambled text without a recognized picture check.'
+    _BKR_RESTART_READER_ERRORS = frozenset((
+        'The hidden reader did not open the episode.',
+        'The hidden reader browser closed unexpectedly.',
+        'Reader verification timed out.',
+        'The hidden reader could not process the episode.',
+    ))
+    _BKR_RETRYABLE_READER_ERRORS = _BKR_RESTART_READER_ERRORS | {
+        _BKR_PICTURE_MESSAGE,
+        _BKR_SCRAMBLED_MESSAGE,
+    }
     _BKR_KEYBOARD_HELP = r"""() => {
         const handle = [...document.querySelectorAll('button[aria-label^="조각 밀기"]')]
             .find(el => !el.disabled && el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
@@ -24358,10 +24370,6 @@ async (items) => {
 
     _BKR_BOT_CHECK_MESSAGE = (
         "The site's verification check blocked the chapter. Download stopped to avoid retrying every episode.")
-    _BKR_SCRAMBLED_MESSAGE = (
-        'The reader returned scrambled text without a recognized picture check. '
-        'Download stopped to avoid retrying every episode.')
-
     @staticmethod
     def _bkr_valid_prose(text):
         # A decoy can be thousands of Hangul syllables with almost no common
@@ -24893,9 +24901,12 @@ async (items) => {
                 chapter = self._bkr_build_chapter(name, parts or [])
                 if chapter:
                     return chapter
-                self.abort_reason = (self._bkr_extension_window.last_error or
-                                     self._BKR_SCRAMBLED_MESSAGE)
-                self.log(f'[BKR] {name}: {self.abort_reason}')
+                reason = (self._bkr_extension_window.last_error or
+                          self._BKR_SCRAMBLED_MESSAGE)
+                self._bkr_extension_window.last_error = reason
+                if reason not in self._BKR_RETRYABLE_READER_ERRORS:
+                    self.abort_reason = reason
+                self.log(f'[BKR] {name}: {reason}')
                 return None
             if self._bkr_window is None:
                 from noveldb.core.external.reader_window import ReaderWindow
@@ -25807,19 +25818,19 @@ async (items) => {
         return data
 
     def _bkr_read_hidden_with_retries(self, window, url, name):
-        """Try a fresh picture when one episode's hidden reader could not match its check."""
+        """Refresh scrambled sessions; picture failures use configured chapter retries."""
+        if window.last_error == self._BKR_SCRAMBLED_MESSAGE:
+            self.log('[BKR] Refreshing a scrambled reader before retrying.')
+            window.reset_fresh()
+        if (window.last_error in self._BKR_RESTART_READER_ERRORS
+                and hasattr(window, 'restart')):
+            self.log('[BKR] Restarting an unresponsive hidden reader before retrying.')
+            window.restart()
         parts = window.read(url)
         if (not parts and not window.fresh and
                 window.last_error == self._BKR_SCRAMBLED_MESSAGE):
             self.log('[BKR] Refreshing a reader session after scrambled text.')
             window.reset_fresh()
-            parts = window.read(url)
-        for delay in (3, 8):
-            if parts or window.last_error != 'Could not match the reader picture check.':
-                break
-            self.log(f'[BKR] {name}: picture check unmatched; waiting {delay}s before a new episode attempt.')
-            if not self._bkr_wait(delay):
-                break
             parts = window.read(url)
         return parts
 
@@ -25872,11 +25883,12 @@ async (items) => {
                         result['_scrape_seconds'] = time.perf_counter() - began
                     if not result:
                         error = window.last_error or self._BKR_SCRAMBLED_MESSAGE
+                        window.last_error = error
                 except Exception as exc:
                     result = None
                     error = f'Could not read the episode in its hidden reader: {exc}'
                 completed.append((index, result, error))
-                if error:
+                if error and error not in self._BKR_RETRYABLE_READER_ERRORS:
                     stop_scheduling.set()
                     break
             return completed
@@ -25891,11 +25903,17 @@ async (items) => {
                         errors[index] = error
                     else:
                         report_success(index, result)
-        if errors:
-            self.abort_reason = next((error for error in errors.values()
+        fatal = {index: error for index, error in errors.items()
+                 if error not in self._BKR_RETRYABLE_READER_ERRORS}
+        if fatal:
+            self.abort_reason = next((error for error in fatal.values()
                                       if error == self._BKR_LIMIT_MESSAGE),
-                                     errors[min(errors)])
-            self.log(f'[BKR] {batch_info[min(errors)].get("name", "Episode")}: {self.abort_reason}')
+                                     fatal[min(fatal)])
+            self.log(f'[BKR] {batch_info[min(fatal)].get("name", "Episode")}: {self.abort_reason}')
+        for index in sorted(errors):
+            if errors[index] in self._BKR_RETRYABLE_READER_ERRORS:
+                self.log(f'[BKR] {batch_info[index].get("name", "Episode")}: '
+                         f'{errors[index]} Using chapter retry setting.')
         return results
 
     def parse_chapter_batch(self, batch_info, interval=0.5,

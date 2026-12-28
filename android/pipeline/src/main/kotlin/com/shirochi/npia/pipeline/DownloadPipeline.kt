@@ -548,7 +548,7 @@ class DownloadPipeline(
 
     /**
      * Gives the chapters that failed (not the refused ones) more passes, each after a longer pause:
-     * at most [MAX_RETRY_PASSES], fewer when Retries is set lower, and none when it is 0.
+     * BKR uses the configured Retries value; other sources keep [MAX_RETRY_PASSES].
      */
     private suspend fun retryFailed(
         adapter: SourceAdapter,
@@ -557,7 +557,8 @@ class DownloadPipeline(
         results: MutableList<ChapterResult>,
         maxRetries: Int,
     ) {
-        val passes = maxRetries.coerceIn(0, MAX_RETRY_PASSES)
+        val passes = if (isBkr(book.url)) maxRetries.coerceAtLeast(0)
+            else maxRetries.coerceIn(0, MAX_RETRY_PASSES)
         for (pass in 1..passes) {
             val failed = results.withIndex().filter { it.value is ChapterResult.Failed }
             if (failed.isEmpty()) return

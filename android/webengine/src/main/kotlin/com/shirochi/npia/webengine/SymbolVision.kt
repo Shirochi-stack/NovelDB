@@ -58,7 +58,7 @@ internal object SymbolVision {
                             text += value * reference[category * DIM + dimension]
                             center += value * reference[(CLASSES + category) * DIM + dimension]
                         }
-                        add(JsonPrimitive((text + center) * .5f))
+                        add(JsonPrimitive(text * .6f + center * .4f))
                     }
                 })
             }

@@ -3133,7 +3133,7 @@ async function bkrSymbolAnswer(root) {
         for(let j=0;j<bestPicks.length;j++) {
             const col=columns[j],pick=bestPicks[j];
             const adjusted=i=>scores[i][col]-.7*(Math.max(...scores[i])-scores[i][col]);
-            if(adjusted(pick)-Math.max(...regions.map((_,i)=>i===pick?-Infinity:adjusted(i)))<.0002) return null;
+            if(adjusted(pick)-Math.max(...regions.map((_,i)=>i===pick?-Infinity:adjusted(i)))<.004) return null;
         }
         picks=bestPicks;
     } else {

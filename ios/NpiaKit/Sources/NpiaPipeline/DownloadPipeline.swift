@@ -266,7 +266,7 @@ public struct DownloadPipeline: Sendable {
     /// OCR for kpage novels served as page images (the app's; none in tests).
     public var ocr: (any PageOcrProviding)?
 
-    /// At most this many retry passes over failed chapters (fewer when Retries is set lower).
+    /// Other sources use this limit; BKR uses the configured Retries value.
     public static let maxRetryPasses = 3
 
     public init(web: any WebEngineProviding = WKWebEngine(), secrets: any SecretStore = KeychainSecretStore(), outputDirectory: URL, logger: any JobLogging = NullLogger()) {
@@ -357,7 +357,7 @@ public struct DownloadPipeline: Sendable {
         do {
             results = try await adapter.parseChapters(selected, book: book, context: chapterRun)
             // Failed chapters (not refused ones) get more passes, each after a longer pause.
-            let passes = min(max(shared.maxRetries, 0), Self.maxRetryPasses)
+            let passes = isBkr ? max(shared.maxRetries, 0) : min(max(shared.maxRetries, 0), Self.maxRetryPasses)
             if passes > 0 {
                 for pass in 1...passes {
                     let failed = results.indices.filter { if case .failed = results[$0] { return true } else { return false } }

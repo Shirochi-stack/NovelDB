@@ -56,7 +56,7 @@ final class SymbolVision: @unchecked Sendable {
                         text += value * prototypes[category * dimensions + dimension]
                         center += value * prototypes[(classes + category) * dimensions + dimension]
                     }
-                    row.append((text + center) * 0.5)
+                    row.append(text * 0.6 + center * 0.4)
                 }
                 scores.append(row)
             }

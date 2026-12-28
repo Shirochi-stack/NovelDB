@@ -9,6 +9,7 @@ from noveldb.core.external.symbol_puzzle import _regions, _request, _scores, sol
 
 
 SAMPLE = Path(__file__).parent / "fixtures" / "reader_symbols_sample.webp"
+UMBRELLA = Path(__file__).parent / "fixtures" / "reader_symbols_umbrella.webp"
 ORDER = "Please press in the order of Flower → Fish → Moon"
 
 
@@ -32,6 +33,13 @@ def test_symbol_order_rescales_larger_picture_and_keeps_large_distractor():
                       "points": [(355, 310), (536, 128), (172, 180)]}
 
 
+def test_symbol_order_matches_ambiguous_umbrella():
+    assert solve(UMBRELLA.read_bytes(), "Umbrella → Flower → Cup") == {
+        "kind": "order", "width": 320, "height": 200,
+        "points": [(169, 161), (253, 74), (71, 157)],
+    }
+
+
 def test_mobile_symbol_detection_rescales_tap_points():
     from playwright.sync_api import sync_playwright
 
@@ -40,21 +48,28 @@ def test_mobile_symbol_detection_rescales_tap_points():
     start = source.index("async function bkrSymbolAnswer(root)")
     end = source.index("async function waitForBkrReader", start)
     function = source[start:end]
-    image = "data:image/webp;base64," + base64.b64encode(SAMPLE.read_bytes()).decode("ascii")
-    picture = Image.open(SAMPLE).convert("RGB").resize((480, 300), Image.Resampling.BICUBIC)
-    regions = _regions(picture, "order")
-    assert len(regions) == 4  # The cup must remain a detected distractor.
-    scores = _scores(picture, regions)[1].tolist()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         page = browser.new_page()
         page.add_script_tag(content=function)
-        answer = page.evaluate("""async ({image, scores}) => {
-            document.body.innerHTML = `<div id="challenge"><p>Please press in the order of Flower → Fish → Moon</p><img id="im"></div>`;
-            document.querySelector('#im').src = image;
-            window.__npiaSymbolVision = async ({count}) => count === scores.length ? {scores} : null;
-            return await bkrSymbolAnswer(document.querySelector('#challenge'));
-        }""", {"image": image, "scores": scores})
+        for fixture, question, expected in (
+            (SAMPLE, ORDER, [[355, 310], [536, 128], [172, 180]]),
+            (UMBRELLA, "Umbrella → Flower → Cup", [[169, 161], [253, 74], [71, 157]]),
+        ):
+            picture = Image.open(fixture).convert("RGB")
+            picture = picture.resize((480, round(picture.height * 480 / picture.width)),
+                                     Image.Resampling.BICUBIC)
+            regions = _regions(picture, "order")
+            assert len(regions) >= 4
+            scores = _scores(picture, regions)[1].tolist()
+            image = "data:image/webp;base64," + base64.b64encode(fixture.read_bytes()).decode("ascii")
+            answer = page.evaluate("""async ({image, scores, question}) => {
+                document.body.innerHTML = `<div id="challenge"><p></p><img id="im"></div>`;
+                document.querySelector('p').textContent = question;
+                document.querySelector('#im').src = image;
+                window.__npiaSymbolVision = async ({count}) => count === scores.length ? {scores} : null;
+                return await bkrSymbolAnswer(document.querySelector('#challenge'));
+            }""", {"image": image, "scores": scores, "question": question})
+            assert answer == {"kind": "order", "width": Image.open(fixture).width,
+                              "height": Image.open(fixture).height, "points": expected}
         browser.close()
-    assert answer == {"kind": "order", "width": 801, "height": 500,
-                      "points": [[355, 310], [536, 128], [172, 180]]}

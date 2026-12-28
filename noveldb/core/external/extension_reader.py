@@ -236,7 +236,7 @@ class ExtensionReaderWindow:
         self.last_error = {
             'limited': self.scraper._BKR_LIMIT_MESSAGE,
             'scrambled': self.scraper._BKR_SCRAMBLED_MESSAGE,
-            'puzzle': 'Could not match the reader picture check.',
+            'puzzle': self.scraper._BKR_PICTURE_MESSAGE,
             'timeout': 'Reader verification timed out.',
             'script': 'The hidden reader could not process the episode.',
         }.get(reason, reason)
@@ -270,6 +270,11 @@ class ExtensionReaderWindow:
         self._stop_browser()
         self.profile_path = self.root / ('profile-fresh-' + secrets.token_hex(4))
         self.fresh = True
+        self.last_error = ''
+
+    def restart(self):
+        """Restart a stalled reader without discarding its saved session."""
+        self._stop_browser()
         self.last_error = ''
 
     def _return_cookies(self):

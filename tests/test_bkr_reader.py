@@ -14,10 +14,9 @@ URL = f"https://020.{DOMAIN}/story"
 PROSE = "그녀는 창문을 열고 조용히 밖을 내다보았다. " * 20
 
 
-def test_bkr_hidden_reader_retries_unmatched_picture_without_losing_the_batch(monkeypatch):
+def test_bkr_hidden_reader_leaves_picture_retries_to_chapter_setting(monkeypatch):
     reader = ExternalScraper()
-    waits = []
-    monkeypatch.setattr(reader, "_bkr_wait", lambda seconds=0: waits.append(seconds) or True)
+    monkeypatch.setattr(reader, "_bkr_wait", lambda seconds=0: pytest.fail("unexpected fixed wait"))
 
     class Window:
         fresh = True
@@ -26,15 +25,12 @@ def test_bkr_hidden_reader_retries_unmatched_picture_without_losing_the_batch(mo
 
         def read(self, url):
             self.calls += 1
-            if self.calls < 3:
-                self.last_error = "Could not match the reader picture check."
-                return None
-            self.last_error = ""
-            return [{"text": PROSE}]
+            self.last_error = reader._BKR_PICTURE_MESSAGE
+            return None
 
     window = Window()
-    assert reader._bkr_read_hidden_with_retries(window, URL + "/1-ep-1", "1화")
-    assert window.calls == 3 and waits == [3, 8]
+    assert reader._bkr_read_hidden_with_retries(window, URL + "/1-ep-1", "1화") is None
+    assert window.calls == 1
 
 
 def test_bkr_hidden_reader_does_not_retry_a_site_limit(monkeypatch):
@@ -54,6 +50,115 @@ def test_bkr_hidden_reader_does_not_retry_a_site_limit(monkeypatch):
     window = Window()
     assert reader._bkr_read_hidden_with_retries(window, URL + "/1-ep-1", "1화") is None
     assert window.calls == 1
+
+
+def test_bkr_hidden_reader_restarts_a_stalled_browser_before_retry():
+    reader = ExternalScraper()
+
+    class Window:
+        fresh = True
+        last_error = 'The hidden reader did not open the episode.'
+        restarts = 0
+
+        def restart(self):
+            self.restarts += 1
+            self.last_error = ''
+
+        def read(self, _url):
+            return [{"text": PROSE}]
+
+    window = Window()
+    assert reader._bkr_read_hidden_with_retries(window, URL + "/1-ep-1", "1\uD654")
+    assert window.restarts == 1
+
+
+def test_bkr_hidden_reader_refreshes_after_scrambled_prose():
+    reader = ExternalScraper()
+
+    class Window:
+        fresh = True
+        last_error = reader._BKR_SCRAMBLED_MESSAGE
+        resets = 0
+
+        def reset_fresh(self):
+            self.resets += 1
+            self.last_error = ""
+
+        def read(self, _url):
+            return [{"text": PROSE}]
+
+    window = Window()
+    assert reader._bkr_read_hidden_with_retries(window, URL + "/1-ep-1", "1\uD654")
+    assert window.resets == 1
+
+
+@pytest.mark.parametrize("reason", [
+    ExternalScraper._BKR_PICTURE_MESSAGE,
+    ExternalScraper._BKR_SCRAMBLED_MESSAGE,
+])
+def test_bkr_single_reader_failure_does_not_block_configured_retries(reason):
+    reader = ExternalScraper()
+    reader._playwright = object()
+
+    class Window:
+        fresh = True
+        last_error = ""
+
+        def read(self, _url):
+            self.last_error = reason
+            return None
+
+    reader._bkr_extension_window = Window()
+    assert reader._bkr_parse_chapter(URL + "/1-ep-1", "1\uD654") is None
+    assert reader.abort_reason == ""
+
+
+def test_bkr_scrambled_prose_marks_reader_for_fresh_retry():
+    reader = ExternalScraper()
+    reader._playwright = object()
+
+    class Window:
+        fresh = True
+        last_error = ""
+
+        def read(self, _url):
+            return [{"text": "각" * 300}]
+
+    reader._bkr_extension_window = Window()
+    assert reader._bkr_parse_chapter(URL + "/1-ep-1", "1\uD654") is None
+    assert reader._bkr_extension_window.last_error == reader._BKR_SCRAMBLED_MESSAGE
+    assert reader.abort_reason == ""
+
+
+def test_bkr_configured_ten_retries_are_used_after_a_picture_failure():
+    import queue
+    from types import SimpleNamespace
+
+    from external_dialog import ExternalNovelDialog
+
+    attempts = []
+    logs = []
+
+    def retry(_index, _chapter, **_kwargs):
+        attempts.append(1)
+        return {"chapterName": "5\uD654", "contentText": PROSE} if len(attempts) == 10 else None
+
+    scraper = SimpleNamespace(
+        _context=True, abort_reason="",
+        parse_chapter_batch=lambda chapters, **kwargs: [None] * len(chapters),
+        parse_chapter=retry, close_bkr_reader=lambda: None,
+    )
+    dialog = SimpleNamespace(
+        _scraper=scraper, _book_data={"_bkr": True}, _downloading=True,
+        _download_cancelled=False, _chapter_results=[], _msg_queue=queue.Queue(),
+        _apply_scraper_options=lambda: None,
+        _sleep_while_downloading=lambda _seconds: True, _log=logs.append,
+    )
+    ExternalNovelDialog._do_download(
+        dialog, [{"name": "5\uD654"}], 0, 1, 0, num_threads=4, retry_passes=10)
+    assert len(attempts) == 10
+    assert any("retry 10/10" in message for message in logs)
+    assert not any("Failed after 10 retries" in message for message in logs)
 
 
 @pytest.mark.parametrize("brand", ["HeadlessChrome", "Chrome"])
@@ -415,6 +520,39 @@ def test_bkr_hidden_readers_start_together_with_a_long_batch_interval(monkeypatc
     chapters = [{'url': URL + f'/{i}-ep-{i}', 'name': str(i)} for i in range(1, 5)]
     result = reader.parse_chapter_batch(chapters, interval=3, interval_max=7)
     assert [chapter['chapterName'] for chapter in result] == ['1', '2', '3', '4']
+    reader.close_bkr_reader()
+
+
+@pytest.mark.parametrize("reason", [
+    ExternalScraper._BKR_PICTURE_MESSAGE,
+    ExternalScraper._BKR_SCRAMBLED_MESSAGE,
+    'The hidden reader did not open the episode.',
+])
+def test_bkr_retryable_failure_does_not_cancel_other_parallel_readers(monkeypatch, reason):
+    from noveldb.core.external import extension_reader
+
+    class Window:
+        def __init__(self, _scraper):
+            self.last_error = ""
+            self.fresh = True
+
+        def read(self, url):
+            if "/2-ep-" in url:
+                self.last_error = reason
+                return None
+            return [{"text": PROSE}]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(extension_reader, "ExtensionReaderWindow", Window)
+    reader = ExternalScraper()
+    reader._book_data = {"_bkr": True}
+    reader._playwright = object()
+    chapters = [{"url": URL + f"/{i}-ep-{i}", "name": str(i)} for i in range(1, 5)]
+    result = reader.parse_chapter_batch(chapters, interval=3, interval_max=7)
+    assert [bool(chapter) for chapter in result] == [True, False, True, True]
+    assert reader.abort_reason == ""
     reader.close_bkr_reader()
 
 

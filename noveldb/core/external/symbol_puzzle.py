@@ -125,7 +125,7 @@ def _scores(image, regions):
     std = np.asarray((.26862954, .26130258, .27577711), dtype=np.float32)[None, :, None, None]
     encoded = session.run(["image_embeds"], {"pixel_values": (pixel - mean) / std})[0]
     encoded /= np.linalg.norm(encoded, axis=1, keepdims=True)
-    return names, .5 * (encoded @ text.T) + .5 * (encoded @ centers.T)
+    return names, .6 * (encoded @ text.T) + .4 * (encoded @ centers.T)
 
 
 def solve(image_bytes, question):
