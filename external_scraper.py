@@ -24876,17 +24876,12 @@ async (items) => {
                     self._bkr_extension_disabled = True
                     self.log(f'[BKR] Hidden reader unavailable: {exc}')
             if self._bkr_extension_window is not None:
-                parts = self._bkr_extension_window.read(url)
-                if (not parts and not self._bkr_extension_window.fresh and
-                        self._bkr_extension_window.last_error == self._BKR_SCRAMBLED_MESSAGE):
-                    self.log('[BKR] Refreshing the reader session after scrambled text.')
-                    try:
-                        self._bkr_extension_window.reset_fresh()
-                        parts = self._bkr_extension_window.read(url)
-                    except Exception as exc:
-                        self.abort_reason = f'Could not refresh the reader session: {exc}'
-                        self.log(f'[BKR] {name}: {self.abort_reason}')
-                        return None
+                try:
+                    parts = self._bkr_read_hidden_with_retries(self._bkr_extension_window, url, name)
+                except Exception as exc:
+                    self.abort_reason = f'Could not refresh the reader session: {exc}'
+                    self.log(f'[BKR] {name}: {self.abort_reason}')
+                    return None
                 chapter = self._bkr_build_chapter(name, parts or [])
                 if chapter:
                     return chapter
@@ -25803,6 +25798,23 @@ async (items) => {
 
         return data
 
+    def _bkr_read_hidden_with_retries(self, window, url, name):
+        """Try a fresh picture when one episode's hidden reader could not match its check."""
+        parts = window.read(url)
+        if (not parts and not window.fresh and
+                window.last_error == self._BKR_SCRAMBLED_MESSAGE):
+            self.log('[BKR] Refreshing a reader session after scrambled text.')
+            window.reset_fresh()
+            parts = window.read(url)
+        for delay in (3, 8):
+            if parts or window.last_error != 'Could not match the reader picture check.':
+                break
+            self.log(f'[BKR] {name}: picture check unmatched; waiting {delay}s before a new episode attempt.')
+            if not self._bkr_wait(delay):
+                break
+            parts = window.read(url)
+        return parts
+
     def _bkr_parallel_chapters(self, batch_info, interval, interval_max, report_success):
         """Read a batch with one independent hidden reader per active worker."""
         if not self._playwright or self._bkr_extension_disabled:
@@ -25855,12 +25867,7 @@ async (items) => {
                 began = time.perf_counter()
                 error = ''
                 try:
-                    parts = window.read(chapter['url'])
-                    if (not parts and not window.fresh and
-                            window.last_error == self._BKR_SCRAMBLED_MESSAGE):
-                        self.log('[BKR] Refreshing a reader session after scrambled text.')
-                        window.reset_fresh()
-                        parts = window.read(chapter['url'])
+                    parts = self._bkr_read_hidden_with_retries(window, chapter['url'], name)
                     result = self._bkr_build_chapter(name, parts or [])
                     if result and getattr(self, 'chapter_timing', False):
                         result['_scrape_seconds'] = time.perf_counter() - began

@@ -46,6 +46,7 @@ class Job:
     warnings: list = field(default_factory=list)
     created: float = field(default_factory=time.time)
     finished_at: Optional[float] = None
+    range_override: str = ""
 
     @property
     def active(self) -> bool:

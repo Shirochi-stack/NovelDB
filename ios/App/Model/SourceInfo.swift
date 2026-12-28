@@ -10,14 +10,39 @@ enum SourceOptionGroup: Hashable {
 }
 
 enum SourceInfo {
+    struct Entry: Equatable {
+        let url: URL
+        let range: ChapterRangeText.Typed?
+
+        init(url: URL, range: ChapterRangeText.Typed? = nil) {
+            self.url = url
+            self.range = range
+        }
+    }
+
+    private static let rangedURL = try! NSRegularExpression(pattern: #"^(\S+)\s+([1-9]\d*(?:\s*[-–—~]\s*[1-9]\d*)?(?:\s*[,;，、]\s*[1-9]\d*(?:\s*[-–—~]\s*[1-9]\d*)?)*)$"#)
+
+    static func entry(_ text: String) -> Entry? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let match = rangedURL.firstMatch(in: value, range: NSRange(value.startIndex..., in: value))
+        let address = match.flatMap { Range($0.range(at: 1), in: value).map { String(value[$0]) } } ?? value
+        guard let url = parseURL(address) else { return nil }
+        let range = match.flatMap { Range($0.range(at: 2), in: value).map { ChapterRangeText.read(String(value[$0])) } }
+        return Entry(url: url, range: range)
+    }
+
+    static func entries(in text: String) -> [Entry] {
+        text.split(whereSeparator: \.isNewline).compactMap { entry(String($0)) }
+    }
+
     static func detect(_ text: String) -> SourceID? {
-        guard let url = parseURL(text) else { return nil }
-        return SourceCatalog.adapterType(for: url).map { $0.id }
+        guard let item = entry(text) else { return nil }
+        return SourceCatalog.adapterType(for: item.url).map { $0.id }
     }
 
     static func parseURL(_ text: String) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.isEmpty, !trimmed.contains(where: { $0.isWhitespace }) else { return nil }
         let candidate = trimmed.contains("://") ? trimmed : "https://" + trimmed
         guard let url = URL(string: candidate), url.host != nil else { return nil }
         // A phone-site link and its desktop twin are one book; kept in the form the source reads.
@@ -26,7 +51,7 @@ enum SourceInfo {
 
     /// Every non-empty line that parses as a URL.
     static func urls(in text: String) -> [URL] {
-        text.split(whereSeparator: \.isNewline).compactMap { parseURL(String($0)) }
+        entries(in: text).map(\.url)
     }
 
     static func groups(for source: SourceID) -> [SourceOptionGroup] {

@@ -13,6 +13,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import com.shirochi.npia.app.model.ConfigTransfer
 import com.shirochi.npia.app.model.JobItem
+import com.shirochi.npia.app.model.SourceInfo
 import com.shirochi.npia.app.model.JobState
 import com.shirochi.npia.app.model.JsonFileStore
 import com.shirochi.npia.app.model.LogEntry
@@ -347,6 +348,24 @@ class DownloadManager(private val app: Application) {
         val added = urls.map { url ->
             val source = SourceCatalog.adapterFor(url)?.id
             JobItem(url = SourceCatalog.canonicalUrl(url), source = source, settings = settingsFor(source))
+        }
+        _jobs.update { added + it }
+        added.forEach { jobLog(it.id, LogLevel.INFO, "Queued ${it.source?.raw ?: "unknown source"}: ${it.url}") }
+        persistJobs()
+        startNext()
+    }
+
+    /** Keep the chapter selection of every input line, including repeated URLs. */
+    fun enqueueEntries(entries: List<SourceInfo.Entry>, settingsFor: (SourceId?) -> AppSettings) {
+        val added = entries.map { entry ->
+            val source = SourceCatalog.adapterFor(entry.url)?.id
+            val settings = settingsFor(source)
+            val selected = entry.range?.let { range ->
+                val shared = (source?.let(settings::effective) ?: settings.shared).copy(
+                    rangeFrom = range.from, rangeTo = range.to, rangeList = range.list)
+                settings.copy(shared = shared, overrides = emptyMap())
+            } ?: settings
+            JobItem(url = entry.url, source = source, settings = selected)
         }
         _jobs.update { added + it }
         added.forEach { jobLog(it.id, LogLevel.INFO, "Queued ${it.source?.raw ?: "unknown source"}: ${it.url}") }

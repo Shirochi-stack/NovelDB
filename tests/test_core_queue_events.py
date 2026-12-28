@@ -98,6 +98,37 @@ def test_split_inputs_skips_blanks_comments_and_duplicates():
     assert sources.split_inputs("a\n\n# note\nb\na\n  c  ") == ["a", "b", "c"]
 
 
+def test_url_lines_keep_distinct_chapter_ranges():
+    url = "https://\u006e\u006f\u0076\u0065\u006c\u0070\u0069\u0061.com/novel/469867"
+    lines = sources.split_inputs(f"{url} 1-3\n{url} 10\n{url} 6,7\n{url} 8, 9")
+    assert len(lines) == 4
+    assert [sources.input_url_and_range(line) for line in lines] == [
+        (url, "1-3"), (url, "10"), (url, "6,7"), (url, "8, 9")]
+    assert [sources.detect_source(line) for line in lines] == ["npia"] * 4
+    assert sources.input_url_and_range(url) == (url, "")
+    assert sources.detect_source(url + " invalid") is None
+
+
+def test_download_field_queues_repeated_url_as_separate_jobs():
+    from types import SimpleNamespace
+
+    from noveldb.core.settings.model import AppSettings
+    from noveldb.qt.context import AppContext
+
+    url = "https://\u006e\u006f\u0076\u0065\u006c\u0070\u0069\u0061.com/novel/469867"
+    submitted = []
+
+    class Runner:
+        def submit(self, jobs):
+            submitted.extend(jobs)
+            return jobs
+
+    context = SimpleNamespace(settings=AppSettings(), runner=Runner())
+    AppContext.enqueue_text(context, f"{url} 1-3\n{url} 10\n{url} 6,7\n{url} 8, 9")
+    assert [job.input for job in submitted] == [url] * 4
+    assert [job.range_override for job in submitted] == ["1-3", "10", "6,7", "8, 9"]
+
+
 # -- queue ------------------------------------------------------------------------
 
 def _runner(executor, **kwargs):

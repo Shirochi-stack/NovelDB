@@ -255,6 +255,30 @@ def test_the_auto_purchase_range_is_downloaded_as_well_as_the_chapter_range():
     assert (seen["qdn"].range_from, seen["qdn"].range_to) == (1, 3) and other.chapters == [1, 3, ""]
 
 
+def test_each_url_line_overrides_the_saved_chapter_range():
+    seen = []
+
+    class Native:
+        def __init__(self, url, settings, auth, events, prompts, token, output_dir, browser=None):
+            seen.append(settings.effective("npia"))
+
+        def run(self):
+            return {"ok": True}
+
+    base = AppSettings(shared=replace(SharedSettings(), range_from=20, range_to=30))
+    dispatcher = JobDispatcher(lambda: base, None, None, lambda job: SimpleNamespace(log=lambda _: None),
+                               npia_job_factory=Native)
+    for spec, expected in (("1-3", [1, 3, ""]), ("10", [10, 10, ""]),
+                           ("6,7", [6, 7, ""]), ("8, 9", [8, 9, ""])):
+        job = Job("https://example.com/novel/469867", source="npia", engine="npia_native",
+                  range_override=spec)
+        dispatcher(job, SimpleNamespace(cancelled=False))
+        assert job.chapters == expected
+    assert [(run.range_from, run.range_to, run.range_list) for run in seen] == [
+        (1, 3, ""), (10, 10, ""), (6, 7, ""), (8, 9, "")]
+    assert (base.shared.range_from, base.shared.range_to) == (20, 30)
+
+
 def test_upload_chapters_runs_the_book_for_just_that_range():
     seen = {}
 

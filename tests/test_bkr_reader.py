@@ -14,6 +14,48 @@ URL = f"https://020.{DOMAIN}/story"
 PROSE = "그녀는 창문을 열고 조용히 밖을 내다보았다. " * 20
 
 
+def test_bkr_hidden_reader_retries_unmatched_picture_without_losing_the_batch(monkeypatch):
+    reader = ExternalScraper()
+    waits = []
+    monkeypatch.setattr(reader, "_bkr_wait", lambda seconds=0: waits.append(seconds) or True)
+
+    class Window:
+        fresh = True
+        last_error = ""
+        calls = 0
+
+        def read(self, url):
+            self.calls += 1
+            if self.calls < 3:
+                self.last_error = "Could not match the reader picture check."
+                return None
+            self.last_error = ""
+            return [{"text": PROSE}]
+
+    window = Window()
+    assert reader._bkr_read_hidden_with_retries(window, URL + "/1-ep-1", "1화")
+    assert window.calls == 3 and waits == [3, 8]
+
+
+def test_bkr_hidden_reader_does_not_retry_a_site_limit(monkeypatch):
+    reader = ExternalScraper()
+    monkeypatch.setattr(reader, "_bkr_wait", lambda seconds=0: pytest.fail("unexpected wait"))
+
+    class Window:
+        fresh = True
+        last_error = ""
+        calls = 0
+
+        def read(self, url):
+            self.calls += 1
+            self.last_error = reader._BKR_LIMIT_MESSAGE
+            return None
+
+    window = Window()
+    assert reader._bkr_read_hidden_with_retries(window, URL + "/1-ep-1", "1화") is None
+    assert window.calls == 1
+
+
 @pytest.mark.parametrize("brand", ["HeadlessChrome", "Chrome"])
 def test_bkr_headless_reader_route_is_temporary(brand):
     api = pytest.importorskip("playwright.sync_api")
@@ -457,6 +499,32 @@ def test_bkr_mobile_reads_live_pages_concurrently_without_a_decoy_fetch():
         assert result['peak'] == 3
         assert result['operations'] == ['window'] * 3
         assert [chapter['contentText'] for chapter in result['chapters']] == [PROSE.strip()] * 3
+        browser.close()
+
+
+def test_bkr_mobile_retries_an_unmatched_picture_on_a_new_page():
+    from pathlib import Path
+    api = pytest.importorskip('playwright.sync_api')
+    bundle = Path(__file__).resolve().parents[1] / 'scripts/generic/generic-lib.js'
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route('**/*', lambda route: route.fulfill(body='<main></main>', content_type='text/html'))
+        page.goto(URL)
+        page.add_script_tag(content=bundle.read_text(encoding='utf-8'))
+        result = page.evaluate("""async ({base, prose}) => {
+            const original = window.setTimeout;
+            window.setTimeout = (callback, ms, ...args) => ms === 3000
+                ? queueMicrotask(() => callback(...args)) : original(callback, ms, ...args);
+            let calls = 0;
+            window.__GEN_transport = async () => ({value: ++calls === 1 ? 'BKR:puzzle' :
+                '<article class="novel-reader"><p>' + prose + '</p></article>'});
+            const chapter = JSON.parse(await window.__GEN_parseChapter({url:base + '/1-ep-1',
+                name:'1', bookUrl:base}));
+            return {calls, chapter};
+        }""", {'base': URL, 'prose': PROSE})
+        assert result['calls'] == 2
+        assert result['chapter']['contentText'] == PROSE.strip()
         browser.close()
 
 

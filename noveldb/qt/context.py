@@ -260,11 +260,15 @@ class AppContext(QObject):
 
     def enqueue_text(self, text: str, output_dir: str = "") -> list[Job]:
         jobs = []
+        from noveldb.core.sources import input_url_and_range
+
         for line in split_inputs(text):
-            source = detect_source(line)
+            url, range_override = input_url_and_range(line)
+            source = detect_source(url)
             if source is None:
                 continue
-            jobs.append(Job(line, source=source, engine=engine_for(line, source, self.settings.npia.engine),
+            jobs.append(Job(url, range_override=range_override,
+                            source=source, engine=engine_for(url, source, self.settings.npia.engine),
                             output_dir=output_dir))
         return self.runner.submit(jobs)
 

@@ -11,21 +11,24 @@ struct AddURLView: View {
 
     @State private var text = ""
 
-    private var urls: [URL] {
-        var seen = Set<String>()
-        return (SourceInfo.urls(in: text) + model.cart.items.compactMap { URL(string: $0.url) })
-            .filter { seen.insert($0.absoluteString).inserted }
+    private var entries: [SourceInfo.Entry] {
+        let typed = SourceInfo.entries(in: text)
+        let seen = Set(typed.map { $0.url.absoluteString })
+        return typed + model.cart.items.compactMap { URL(string: $0.url) }
+            .filter { !seen.contains($0.absoluteString) }
+            .map { SourceInfo.Entry(url: $0) }
     }
+    private var urls: [URL] { Array(Set(entries.map(\.url))).sorted { $0.absoluteString < $1.absoluteString } }
     // A link is downloadable when any enabled site engine can try it: the script engines (novel-downloader
     // rules, WebToEpub) try sites that no list names, since WebToEpub also recognises some sites by their page.
-    private var supported: [URL] { urls.filter { SiteEngineRouter.canTry($0, engines: model.settings.engines) } }
-    private var source: SourceID? { supported.first.flatMap { SourceCatalog.adapterType(for: $0)?.id } }
+    private var supported: [SourceInfo.Entry] { entries.filter { SiteEngineRouter.canTry($0.url, engines: model.settings.engines) } }
+    private var source: SourceID? { supported.first.flatMap { SourceCatalog.adapterType(for: $0.url)?.id } }
     private var effective: SharedSettings { source.map { model.settings.effective(for: $0) } ?? model.settings.shared }
 
     var body: some View {
         Form {
             Section {
-                TextField("Novel URL (one per line)", text: $text, axis: .vertical)
+                TextField("Novel URL and optional chapters (one per line)", text: $text, axis: .vertical)
                     .lineLimit(1...4)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
@@ -47,6 +50,7 @@ struct AddURLView: View {
                 }
             } footer: {
                 detectionSummary
+                Text("Add 4, 4-7 or 4,7 after a URL to choose chapters for that download.")
             }
 
             if !model.cart.items.isEmpty {
@@ -225,13 +229,13 @@ struct AddURLView: View {
             Text("Paste a book page or chapter list URL. The source is detected automatically.")
         } else {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(urls.filter { !supported.contains($0) }, id: \.self) { url in
+                ForEach(urls.filter { !supported.map(\.url).contains($0) }, id: \.self) { url in
                     Label(SiteOptOuts.matches(url) ? SiteOptOuts.message : "Not supported: \(url.host ?? url.absoluteString)",
                           systemImage: "xmark.circle")
                         .foregroundStyle(.red)
                 }
                 // No site list names these, so only the script engines will try them.
-                ForEach(supported.filter { SourceCatalog.adapterType(for: $0) == nil }, id: \.self) { url in
+                ForEach(urls.filter { supported.map(\.url).contains($0) && SourceCatalog.adapterType(for: $0) == nil }, id: \.self) { url in
                     Label("\(url.host ?? url.absoluteString) is on no engine's site list; the site engines will still try it",
                           systemImage: "questionmark.circle")
                         .foregroundStyle(.secondary)
@@ -276,8 +280,8 @@ struct AddURLView: View {
 
     private func queue() {
         let settings = model.settings
-        model.enqueue(supported) { _ in settings }
-        model.cart.removeAll(Set(supported.map(\.absoluteString)))
+        model.enqueueEntries(supported) { _ in settings }
+        model.cart.removeAll(Set(supported.map { $0.url.absoluteString }))
         text = ""
         onQueued()
     }

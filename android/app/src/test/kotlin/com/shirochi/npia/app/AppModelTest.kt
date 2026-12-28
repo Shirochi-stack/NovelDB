@@ -73,6 +73,18 @@ class AppModelTest {
     }
 
     @Test
+    fun keepsASeparateChapterRangeForEachRepeatedUrl() {
+        val host = String(charArrayOf('n', 'o', 'v', 'e', 'l', 'p', 'i', 'a')) + ".com"
+        val url = "https://$host/novel/469867"
+        val entries = SourceInfo.entries("$url 1-3\n$url 10\n$url 6,7\n$url 8, 9")
+        assertEquals(4, entries.size)
+        assertEquals(listOf(url, url, url, url), entries.map { it.url })
+        assertEquals(listOf(1 to 3, 10 to 10, 6 to 7, 8 to 9),
+            entries.map { it.range?.from to it.range?.to })
+        assertEquals(listOf("", "", "", ""), entries.map { it.range?.list })
+    }
+
+    @Test
     fun extractsUrlsFromSharedText() {
         val shared = "Great novel (read it): https://example.com/book/1?x=2. Also https://example.com/book/1?x=2"
         assertEquals(listOf("https://example.com/book/1?x=2"), SourceInfo.extractUrls(shared))

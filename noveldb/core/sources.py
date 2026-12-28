@@ -44,6 +44,19 @@ _PREDICATES = (
 
 _BARE_ID = re.compile(r"^\s*\d{1,10}\s*$")
 _BATCH_LINE = re.compile(r"^\s*[^,]*,\s*\d{1,10}\s*$")
+_RANGED_URL = re.compile(
+    r"^(\S+)\s+([1-9]\d*(?:\s*[-–—~]\s*[1-9]\d*)?"
+    r"(?:\s*[,;，、]\s*[1-9]\d*(?:\s*[-–—~]\s*[1-9]\d*)?)*)$"
+)
+
+
+def input_url_and_range(text: str) -> tuple[str, str]:
+    """A URL line and its optional per-download chapter range."""
+    value = (text or "").strip()
+    match = _RANGED_URL.fullmatch(value)
+    if match and is_url(match.group(1)):
+        return match.group(1), match.group(2)
+    return value, ""
 
 
 def _scraper():
@@ -53,13 +66,15 @@ def _scraper():
 
 
 def is_url(text: str) -> bool:
+    if any(char.isspace() for char in text):
+        return False
     parts = urlsplit(text.strip())
     return parts.scheme in ("http", "https") and bool(parts.netloc)
 
 
 def detect_source(text: str) -> Optional[str]:
     """The source codename for a URL, ID or batch line; "reader" for other web pages; None if neither."""
-    value = (text or "").strip()
+    value, _range = input_url_and_range(text)
     if not value:
         return None
     if _BARE_ID.match(value) or _BATCH_LINE.match(value):
@@ -85,7 +100,7 @@ def engine_for(text: str, source: Optional[str] = None, npia_engine: str = "nati
     """NPIA_NATIVE or BROWSER for an input line (see the module docstring)."""
     source = source or detect_source(text)
     if source == "npia" and npia_engine != "browser":
-        value = text.strip()
+        value, _range = input_url_and_range(text)
         if not is_url(value) or not is_npia_viewer(value):
             return NPIA_NATIVE
     return BROWSER

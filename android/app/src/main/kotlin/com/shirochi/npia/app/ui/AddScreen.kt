@@ -83,11 +83,14 @@ fun AddScreen(model: AppViewModel, onQueued: () -> Unit) {
     }
 
     val cart by model.cart.items.collectAsStateWithLifecycle()
-    val urls = (SourceInfo.urls(text) + cart.map { it.url }).distinct()
+    val typed = SourceInfo.entries(text)
+    val entries = typed + cart.mapNotNull { SourceInfo.entry(it.url) }.filter { cartEntry ->
+        typed.none { it.url == cartEntry.url }
+    }
     // A link is downloadable when any enabled site engine can try it: the script engines (novel-downloader
     // rules, WebToEpub) try sites that no list names, since WebToEpub also recognises some sites by their page.
-    val supported = urls.filter { SourceCatalog.resolve(it, settings.engines) != null }
-    val source = supported.firstOrNull()?.let { SourceCatalog.adapterFor(it)?.id }
+    val supported = entries.filter { SourceCatalog.resolve(it.url, settings.engines) != null }
+    val source = supported.firstOrNull()?.let { SourceCatalog.adapterFor(it.url)?.id }
 
     // The desktop download options, saved as they change (npia keeps its own values like the
     // desktop main window; other sources share the external downloader's).
@@ -98,7 +101,8 @@ fun AddScreen(model: AppViewModel, onQueued: () -> Unit) {
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
-            label = { Text("Novel URL (one per line)") },
+            label = { Text("Novel URL and optional chapters (one per line)") },
+            supportingText = { Text("Add 4, 4-7 or 4,7 after a URL for that download.") },
             minLines = 1,
             maxLines = 5,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -114,7 +118,7 @@ fun AddScreen(model: AppViewModel, onQueued: () -> Unit) {
             if (text.isNotEmpty()) TextButton(onClick = { text = "" }) { Text("Clear") }
         }
         LinkCartRow(cart.size) { model.push(com.shirochi.npia.app.Route.LinkCart) }
-        DetectionSummary(urls, settings.engines)
+        DetectionSummary(entries.map { it.url }, settings.engines)
 
         CompactHeader("Format")
         FormatChips(run.formats) { f -> edit { it.copy(formats = f) } }
@@ -210,8 +214,8 @@ fun AddScreen(model: AppViewModel, onQueued: () -> Unit) {
 
         Button(
             onClick = {
-                manager.enqueue(supported) { manager.settings.value }
-                model.cart.removeAll(supported)
+                manager.enqueueEntries(supported) { manager.settings.value }
+                model.cart.removeAll(supported.map { it.url })
                 text = ""
                 onQueued()
             },

@@ -201,16 +201,30 @@ final class AppModel {
 
     /// Adds one job per URL; `settingsFor` builds the job's settings for its source.
     func enqueue(_ urls: [URL], settingsFor: (SourceID?) -> AppSettings) {
-        for link in urls.reversed() {
+        enqueueEntries(urls.map { SourceInfo.Entry(url: $0) }, settingsFor: settingsFor)
+    }
+
+    /// Keep each input line's chapter range, including repeated URLs.
+    func enqueueEntries(_ entries: [SourceInfo.Entry], settingsFor: (SourceID?) -> AppSettings) {
+        for entry in entries.reversed() {
             // A phone-site link and its desktop twin are one book.
-            let url = SourceCatalog.canonicalURL(link)
+            let url = SourceCatalog.canonicalURL(entry.url)
             let source = SourceCatalog.adapterType(for: url).map { $0.id }
-            let job = JobItem(url: url, source: source, settings: settingsFor(source))
+            var selected = settingsFor(source)
+            if let range = entry.range {
+                var shared = source.map { selected.effective(for: $0) } ?? selected.shared
+                shared.rangeFrom = range.from
+                shared.rangeTo = range.to
+                shared.rangeList = range.list
+                selected.shared = shared
+                selected.overrides = [:]
+            }
+            let job = JobItem(url: url, source: source, settings: selected)
             jobs.insert(job, at: 0)
             runJobIDs.append(job.id)
             log(job.id, .info, "Queued \(url.absoluteString)" + (source.map { " (\($0.rawValue))" } ?? ""))
         }
-        if !urls.isEmpty { QueueNotifier.shared.requestAuthorizationIfNeeded() }
+        if !entries.isEmpty { QueueNotifier.shared.requestAuthorizationIfNeeded() }
         persistJobs()
         startNext()
     }

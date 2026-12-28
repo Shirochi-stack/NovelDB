@@ -17,6 +17,7 @@ try {
 const GEN_API = 1;
 const nativeFetch = window.fetch.bind(window);
 const bkrLimited = new Set();
+const bkrPuzzleUnmatched = new Set();
 
 const CHAPTER_WORDS = new RegExp(
     "(chapter|chap\\b|ch\\.?\\s*\\d|episode|ep\\.?\\s*\\d|\\bpart\\s*\\d|prologue|epilogue|side ?story|extra|" +
@@ -128,6 +129,10 @@ async function renderedPage(url) {
     if (bkr && (shown?.value === "BKR:429" || /HTTP 429/.test(shown?.error || ""))) {
         bkrLimited.add(url);
         await bkrCooldown();
+        return null;
+    }
+    if (bkr && shown?.value === "BKR:puzzle") {
+        bkrPuzzleUnmatched.add(url);
         return null;
     }
     return shown && typeof shown.value === "string" && shown.value ? { html: shown.value, url: url } : null;
@@ -3096,7 +3101,7 @@ async function waitForBkrReader(url, scrambled, displacement) {
     const path = value => decodeURIComponent(new URL(value).pathname).replace(/\/+$/, "");
     const expected = path(url);
     let last = "";
-    let attemptedImage = null, submitted = false, refreshed = 0;
+    let attemptedImage = null, submitted = false, refreshed = 0, unmatchedAt = 0;
     for (let i = 0; i < 360; i++) {
         if (location.origin !== new URL(url).origin || path(location.href) !== expected) return "";
         const article = document.querySelector("article.novel-reader, .novel-reader-wrap article, .novel-reader");
@@ -3113,12 +3118,13 @@ async function waitForBkrReader(url, scrambled, displacement) {
         const symbolImage = puzzleRoot?.querySelector("[data-bk-puzzle-tap] img, #im");
         if (symbolImage?.src?.startsWith("data:image/")) {
             const signature = symbolImage.src;
-            if (signature !== attemptedImage) { attemptedImage = signature; submitted = false; }
+            if (signature !== attemptedImage) { attemptedImage = signature; submitted = false; unmatchedAt = 0; }
             if (!submitted) {
                 try {
                     const answer = await bkrSymbolAnswer(puzzleRoot);
                     if (answer) submitted = bkrSubmitSymbols(puzzleRoot, answer);
                 } catch (error) { /* A changed check is retried when its picture changes. */ }
+                if (!submitted && !unmatchedAt) unmatchedAt = Date.now();
             }
         }
         const handle = document.querySelector('button[aria-label^="\uC870\uAC01 \uBC00\uAE30"]');
@@ -3131,7 +3137,7 @@ async function waitForBkrReader(url, scrambled, displacement) {
                 try { return el.currentSrc || el.src || el.toDataURL?.() || el.outerHTML; }
                 catch { return el.outerHTML; }
             }).join("|");
-            if (signature !== attemptedImage) { attemptedImage = signature; submitted = false; }
+            if (signature !== attemptedImage) { attemptedImage = signature; submitted = false; unmatchedAt = 0; }
             if (!submitted && candidates.length) {
                 for (const element of candidates) {
                     try {
@@ -3160,10 +3166,21 @@ async function waitForBkrReader(url, scrambled, displacement) {
                         }
                     } catch (error) { /* An inaccessible image leaves the check unresolved. */ }
                 }
+                if (!submitted && !unmatchedAt) unmatchedAt = Date.now();
             }
         } else if (/\uC7A0\uC2DC \uD6C4 \uC0C8 \uADF8\uB9BC\uC744 \uB20C\uB7EC/.test(notice) && refreshed < 3) {
             const button = [...document.querySelectorAll("button")].find(el => /\uC0C8 \uADF8\uB9BC/.test(el.textContent || ""));
             if (button && !button.disabled) { button.click(); refreshed++; attemptedImage = null; submitted = false; }
+        }
+        if (unmatchedAt && !submitted && Date.now() - unmatchedAt > 2000) {
+            const button = puzzleRoot?.querySelector("#nw") || [...document.querySelectorAll("button")].find(el =>
+                /\uC0C8 \uADF8\uB9BC|New picture/i.test(el.textContent || ""));
+            if (refreshed >= 3 || !button || button.disabled) return "BKR:puzzle";
+            button.click();
+            refreshed++;
+            unmatchedAt = 0;
+            attemptedImage = null;
+            submitted = false;
         }
         await new Promise(resolve => setTimeout(resolve, 250));
     }
@@ -3222,6 +3239,7 @@ async function chapter(item, listedOnly) {
         // Read the live hidden page directly. A separate HTTP fetch can receive
         // scrambled text while the page itself is waiting for a picture check.
         bkrLimited.delete(url);
+        bkrPuzzleUnmatched.delete(url);
         for (let attempt = 0; attempt < 2; attempt++) {
             if (attempt) await new Promise(resolve => setTimeout(resolve, 3000));
             const shown = await renderedPage(url);
@@ -3230,6 +3248,7 @@ async function chapter(item, listedOnly) {
             if (bkrLimited.has(url)) break;
         }
         return failure(bkrLimited.has(url) ? "BKR: reader verification is temporarily limited after a retry" :
+            bkrPuzzleUnmatched.has(url) ? "BKR: could not match the reader picture check after a retry" :
             "BKR: missing or unreadable chapter prose");
     }
     let loaded = await load(url, item.bookUrl || location.href);

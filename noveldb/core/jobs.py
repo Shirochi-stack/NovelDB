@@ -45,6 +45,12 @@ class JobDispatcher:
     def __call__(self, job: Job, token: CancelToken, output_dir=None) -> dict:
         settings = self._settings()
         requested = settings.effective(job.source)
+        if job.range_override:
+            from noveldb.core import chapter_range
+
+            low, high, listed = chapter_range.read(job.range_override)
+            requested = replace(requested, range_from=low, range_to=high, range_list=listed)
+            settings = replace(settings, overrides={}, shared=requested)
         widened = ""
         if job.source == "kpage" and requested.auto_purchase and not job.library_target and not job.upload_range:
             # Auto purchase only unlocks chapters the download reads, so its range is downloaded

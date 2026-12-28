@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from noveldb.core import paths
 from noveldb.core.settings.model import NPIA, OUTPUT_FORMATS
-from noveldb.core.sources import BROWSER, detect_source, engine_for, split_inputs
+from noveldb.core.sources import BROWSER, detect_source, engine_for, input_url_and_range, split_inputs
 from noveldb.qt.context import AppContext
 from noveldb.qt import icons
 from noveldb.qt.scale import bind_size, bind_title, on_scale
@@ -44,7 +44,7 @@ class InputBox(QPlainTextEdit):
         super().__init__()
         self.setAcceptDrops(True)
         self.setPlaceholderText(
-            "Paste novel links, npia IDs or \"Title,ID\" lines - one per line.\n"
+            "Paste novel links, npia IDs or \"Title,ID\" lines - one per line. Add 4, 4-7 or 4,7 after a link for its own chapters.\n"
             "Lines starting with # are skipped."
         )
         self.setTabChangesFocus(True)
@@ -700,14 +700,14 @@ class DownloadPage(QWidget):
         if folder is None:
             return 0
         jobs = self.context.enqueue_text(NL.join(valid), folder)
-        self.context.cart.remove_all(valid)
+        self.context.cart.remove_all([input_url_and_range(line)[0] for line in valid])
         self.queued.emit(len(jobs))
         return len(jobs)
 
     def _download_lines(self) -> list[str]:
         """What Download queues: the recognised lines above, then the cart's links that are not among them."""
         lines = [line for line, source in self._lines if source]
-        seen = set(lines)
+        seen = {input_url_and_range(line)[0] for line in lines}
         return lines + [url for url in self.context.cart.urls if url not in seen]
 
     def show_browser_opening(self, opening: bool, profile: int = 0) -> None:

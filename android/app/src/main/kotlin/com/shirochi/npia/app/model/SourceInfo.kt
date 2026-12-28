@@ -1,6 +1,7 @@
 package com.shirochi.npia.app.model
 
 import com.shirochi.npia.core.AppSettings
+import com.shirochi.npia.core.ChapterRangeText
 import com.shirochi.npia.core.SharedOverrides
 import com.shirochi.npia.core.SharedSettings
 import com.shirochi.npia.core.SourceId
@@ -13,8 +14,20 @@ enum class SourceOptionGroup { NPIA, KPAGE, NTK_COVER, KOBO_LAYOUT }
 
 object SourceInfo {
     private val urlPattern = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+    private val rangedUrl = Regex("""^(\S+)\s+([1-9]\d*(?:\s*[-–—~]\s*[1-9]\d*)?(?:\s*[,;，、]\s*[1-9]\d*(?:\s*[-–—~]\s*[1-9]\d*)?)*)$""")
 
-    fun detect(text: String): SourceId? = parseUrl(text)?.let { SourceCatalog.adapterFor(it)?.id }
+    data class Entry(val url: String, val range: ChapterRangeText.Typed? = null)
+
+    fun entry(text: String): Entry? {
+        val value = text.trim()
+        val match = rangedUrl.matchEntire(value)
+        val url = parseUrl(match?.groupValues?.get(1) ?: value) ?: return null
+        return Entry(SourceCatalog.canonicalUrl(url), match?.let { ChapterRangeText.read(it.groupValues[2]) })
+    }
+
+    fun entries(text: String): List<Entry> = text.lines().mapNotNull(::entry)
+
+    fun detect(text: String): SourceId? = entry(text)?.let { SourceCatalog.adapterFor(it.url)?.id }
 
     /** Adds `https://` when the scheme is missing; null unless the result has a host. */
     fun parseUrl(text: String): String? {
@@ -26,7 +39,7 @@ object SourceInfo {
     }
 
     /** Every non-empty line that parses as a URL. */
-    fun urls(text: String): List<String> = text.lines().mapNotNull(::parseUrl).map(SourceCatalog::canonicalUrl)
+    fun urls(text: String): List<String> = entries(text).map { it.url }
 
     /** URLs inside shared text (share sheet), which often wraps the link in a title or message. */
     fun extractUrls(text: String): List<String> =
