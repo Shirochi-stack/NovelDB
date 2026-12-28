@@ -115,7 +115,9 @@ jobs:
 
   test:
     needs: preflight
-    runs-on: ${{ inputs.os == 'windows' && 'windows-2022' || inputs.os == 'macos' && 'macos-15-intel' || 'ubuntu-22.04' }}
+    # Release builds run the shared desktop suite on Linux while macOS runner
+    # capacity is reserved for the native build matrix below.
+    runs-on: ${{ inputs.os == 'windows' && 'windows-2022' || inputs.os == 'macos' && !inputs.attach && 'macos-15' || 'ubuntu-22.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -125,7 +127,7 @@ jobs:
           cache: pip
       - uses: ./.github/actions/desktop-native-deps
         with:
-          os: ${{ inputs.os }}
+          os: ${{ inputs.os == 'macos' && inputs.attach && 'linux' || inputs.os }}
       - name: Install
         run: python -m pip install -r requirements-full.txt -r requirements-dev.txt
       - name: Desktop tests

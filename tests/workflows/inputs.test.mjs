@@ -23,6 +23,15 @@ test('ios release package uses the Intel runner while push tests keep their runn
     assert.equal(evaluate(runner, { inputs: { build_id: '' } }), 'macos-15');
 });
 
+test('macos release gates on shared desktop tests and reserves native runners for builds', () => {
+    const job = workflow('desktop-build').jobs.test;
+    const nativeDeps = job.steps.find(step => step.uses === './.github/actions/desktop-native-deps');
+    assert.equal(evaluate(job['runs-on'], { inputs: { os: 'macos', attach: true } }), 'ubuntu-22.04');
+    assert.equal(evaluate(nativeDeps.with.os, { inputs: { os: 'macos', attach: true } }), 'linux');
+    assert.equal(evaluate(job['runs-on'], { inputs: { os: 'macos', attach: false } }), 'macos-15');
+    assert.equal(evaluate(nativeDeps.with.os, { inputs: { os: 'macos', attach: false } }), 'macos');
+});
+
 test('reproduces the original string-valued worker input failure before conversion', () => {
     assert.equal(typeof evaluate('${{ inputs.workers || 4 }}', { inputs: { workers: '4' } }), 'string');
     assert.equal(typeof evaluate('${{ inputs.workers || 4 }}', { inputs: {} }), 'number');
