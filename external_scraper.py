@@ -24628,8 +24628,16 @@ async (items) => {
         return route.fallback(headers=headers) if changed else route.fallback()
 
     _bkr_window = None
+    _bkr_extension_window = None
+    _bkr_extension_disabled = False
 
     def close_bkr_reader(self):
+        extension, self._bkr_extension_window = self._bkr_extension_window, None
+        if extension:
+            try:
+                extension.close()
+            except Exception as exc:
+                self.log(f'[BKR] Could not close the hidden reader: {exc}')
         window, self._bkr_window = self._bkr_window, None
         if window:
             try:
@@ -24852,6 +24860,36 @@ async (items) => {
         if self.abort_reason:
             return None
         if page is None and self._playwright:
+            if not self._bkr_extension_disabled and self._bkr_extension_window is None:
+                from noveldb.core.external.extension_reader import ExtensionReaderWindow
+
+                try:
+                    self._bkr_extension_window = ExtensionReaderWindow(self)
+                    self.log('[BKR] Reading episodes in the hidden browser without a debugging connection.')
+                except Exception as exc:
+                    self._bkr_extension_disabled = True
+                    self.log(f'[BKR] Hidden reader unavailable: {exc}')
+            if self._bkr_extension_window is not None:
+                parts = self._bkr_extension_window.read(url)
+                if (not parts and not self._bkr_extension_window.fresh and
+                        self._bkr_extension_window.last_error == self._BKR_SCRAMBLED_MESSAGE):
+                    self.log('[BKR] Refreshing the reader session after scrambled text.')
+                    previous, self._bkr_extension_window = self._bkr_extension_window, None
+                    previous.close()
+                    try:
+                        self._bkr_extension_window = ExtensionReaderWindow(self, fresh=True)
+                        parts = self._bkr_extension_window.read(url)
+                    except Exception as exc:
+                        self.abort_reason = f'Could not refresh the reader session: {exc}'
+                        self.log(f'[BKR] {name}: {self.abort_reason}')
+                        return None
+                chapter = self._bkr_build_chapter(name, parts or [])
+                if chapter:
+                    return chapter
+                self.abort_reason = (self._bkr_extension_window.last_error or
+                                     self._BKR_SCRAMBLED_MESSAGE)
+                self.log(f'[BKR] {name}: {self.abort_reason}')
+                return None
             if self._bkr_window is None:
                 from noveldb.core.external.reader_window import ReaderWindow
                 try:

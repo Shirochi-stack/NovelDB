@@ -225,6 +225,66 @@ def test_bkr_scrambled_reader_stops_after_one_episode(monkeypatch):
         browser.close()
 
 
+def test_bkr_hidden_reader_refreshes_a_scrambled_session(monkeypatch):
+    from noveldb.core.external import extension_reader
+
+    created = []
+
+    class FakeWindow:
+        def __init__(self, _scraper, *, fresh=False):
+            self.fresh = fresh
+            self.last_error = ''
+            self.closed = False
+            created.append(self)
+
+        def read(self, _url):
+            if self.fresh:
+                return [{"text": PROSE}]
+            self.last_error = ExternalScraper._BKR_SCRAMBLED_MESSAGE
+            return None
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(extension_reader, 'ExtensionReaderWindow', FakeWindow)
+    reader = ExternalScraper()
+    reader._playwright = object()
+    chapter = reader._bkr_parse_chapter(URL + '/1-ep-1', '1')
+    assert chapter['contentText'] == PROSE
+    assert not reader.abort_reason
+    assert [window.fresh for window in created] == [False, True]
+    assert created[0].closed
+    reader.close_bkr_reader()
+    assert created[1].closed
+
+
+def test_bkr_hidden_reader_bridge_accepts_only_the_current_episode():
+    import threading
+    from noveldb.core.external.extension_reader import ExtensionReaderWindow
+
+    reader = ExternalScraper()
+    window = object.__new__(ExtensionReaderWindow)
+    window.scraper = reader
+    window.lock = threading.RLock()
+    first = URL + '/1-ep-1'
+    window.task = {'id': 'first', 'url': first, 'event': threading.Event(),
+                   'seen': threading.Event(), 'result': None, 'error': ''}
+    assert window._request({'op': 'hello', 'source': 'https://example.org', 'url': first}) == {}
+    assert window._request({'op': 'hello', 'source': first}) == {'id': 'first', 'done': False}
+    assert window.task['seen'].is_set()
+    assert window._request({'op': 'result', 'source': URL + '/2-ep-2',
+                            'id': 'first', 'parts': [{'text': PROSE}]}) == {}
+    assert not window.task['event'].is_set()
+    assert window._request({'op': 'result', 'source': first, 'id': 'first',
+                            'parts': [{'text': PROSE}]}) == {}
+    assert window.task['result'] == [{'text': PROSE}]
+    assert window.task['event'].is_set()
+    window.task = {'id': 'second', 'url': URL + '/2-ep-2', 'event': threading.Event(),
+                   'seen': threading.Event(), 'result': None, 'error': ''}
+    assert window._request({'op': 'next', 'source': first, 'id': 'first'}) == {
+        'id': 'second', 'url': URL + '/2-ep-2'}
+
+
 def test_bkr_verification_limit_waits_before_retry(monkeypatch):
     reader = ExternalScraper()
     clock = [100.0]

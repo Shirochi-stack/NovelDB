@@ -82,6 +82,9 @@ datas += collect_data_files("fanficfare")  # defaults.ini and the adapters' data
 if VARIANT.playwright:
     # rapidocr's config only: its Chinese models download on first use (noveldb/core/ocr_models.py).
     datas += collect_data_files("rapidocr_onnxruntime", excludes=["**/*.onnx"])
+    for name in ("manifest.json", "background.js", "content.js"):
+        datas.append((here("noveldb", "core", "external", "bkr_extension", name),
+                      os.path.join("noveldb", "core", "external", "bkr_extension")))
     for name in ("reader_symbols.onnx", "reader_symbols.npz", "reader_symbols.LICENSE"):
         datas.append((here("assets", name), "assets"))
     for name in ("ko_rec.onnx", "ko_dict.txt", "NOTICE.md"):
