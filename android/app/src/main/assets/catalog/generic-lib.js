@@ -2830,6 +2830,10 @@ async function bkrBook(active) {
         }
         await new Promise(resolve => setTimeout(resolve, 250));
     }
+    if (!read().chapters.length && (
+        /\uC790\uB3D9\s*\uC218\uC9D1\s*\uD504\uB85C\uADF8\uB7A8\uC778\uC9C0\s*\uD655\uC778/.test(document.body?.innerText || "") ||
+        document.querySelector("[data-bk-puzzle]")
+    )) return failure("Reader verification is required before the episode list is available.");
     const rows = new Map();
     let data = read();
     let stalls = 0;

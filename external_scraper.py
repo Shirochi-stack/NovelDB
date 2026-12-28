@@ -24396,6 +24396,8 @@ async (items) => {
 
     def _bkr_parse_book(self, url):
         for delay in (0, 2, 5):
+            if self.abort_reason:
+                break
             if not self._bkr_wait(delay):
                 break
             book = self._bkr_load_book(url)
@@ -24419,6 +24421,10 @@ async (items) => {
                 if page.locator('a[href*="-ep-"]').count() or page.evaluate(self._BKR_VERIFICATION):
                     break
                 page.wait_for_timeout(250)
+            if not page.locator('a[href*="-ep-"]').count() and page.evaluate(self._BKR_BOT_CHECK):
+                self.abort_reason = 'Reader verification is required before the episode list is available.'
+                self.log(f'[BKR] {self.abort_reason}')
+                return None
             if page.evaluate(self._BKR_VERIFICATION) == 'symbols':
                 self.log('[BKR] Solving the book page picture check in the hidden reader.')
                 for attempt in range(4):
@@ -24491,6 +24497,14 @@ async (items) => {
                     stalled.append(label)
             rows.update((ch['url'], ch) for ch in book['chapters'])
         except Exception as exc:
+            try:
+                verification = not page.is_closed() and page.evaluate(self._BKR_VERIFICATION)
+            except Exception:
+                verification = False
+            if verification:
+                self.abort_reason = 'Reader verification is required before the episode list is available.'
+                self.log(f'[BKR] {self.abort_reason}')
+                return None
             self.log(f'[BKR] Could not read episode list: {exc}')
             return None
         if not rows:

@@ -135,6 +135,31 @@ def test_bkr_reloads_incomplete_list_and_never_returns_preview(monkeypatch):
         browser.close()
 
 
+def test_bkr_book_verification_stops_reloads_and_explains_missing_list(monkeypatch):
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        reader = ExternalScraper()
+        reader._page = page
+        monkeypatch.setattr(reader, "_bkr_wait", lambda *args: True)
+        monkeypatch.setattr(page, "wait_for_timeout", lambda ms: None)
+        loads = []
+
+        def respond(route):
+            loads.append(route.request.url)
+            route.fulfill(content_type="text/html; charset=utf-8", body=(
+                "<main role='status'>\uC790\uB3D9 \uC218\uC9D1 \uD504\uB85C\uADF8\uB7A8\uC778\uC9C0 "
+                "\uD655\uC778\uD558\uACE0 \uC788\uC2B5\uB2C8\uB2E4</main>"))
+
+        page.route("**/*", respond)
+        monkeypatch.setattr(reader, "_open_book_page", lambda url: bool(page.goto(url)))
+        assert reader._bkr_parse_book(URL) is None
+        assert reader.abort_reason == "Reader verification is required before the episode list is available."
+        assert len(loads) == 1
+        browser.close()
+
+
 def test_bkr_reloads_scrambled_episode_before_advancing(monkeypatch):
     api = pytest.importorskip("playwright.sync_api")
     with api.sync_playwright() as pw:
@@ -239,6 +264,33 @@ def test_bkr_mobile_recovers_stalled_list_and_reader(platform):
         data = json.loads(page.evaluate("c => window.__GEN_parseChapter(c)", book["chapters"][0]))
         assert PROSE.strip() in data["contentText"]
         assert page.evaluate("delays.includes(7000) && delays.includes(3000)")
+        browser.close()
+
+
+@pytest.mark.parametrize("platform", ["android", "ios"])
+def test_bkr_mobile_reports_verification_instead_of_incomplete_list(platform):
+    from pathlib import Path
+    api = pytest.importorskip("playwright.sync_api")
+    root = Path(__file__).resolve().parents[1]
+    bundle = (root / platform / ("app/src/main/assets/catalog" if platform == "android"
+                                 else "NpiaKit/Sources/NpiaWebEngine/Resources/catalog") / "generic-lib.js")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route("**/*", lambda route: route.fulfill(
+            body=("<main role='status'>\uC790\uB3D9 \uC218\uC9D1 \uD504\uB85C\uADF8\uB7A8\uC778\uC9C0 "
+                  "\uD655\uC778\uD558\uACE0 \uC788\uC2B5\uB2C8\uB2E4</main>"),
+            content_type="text/html; charset=utf-8"))
+        page.goto(URL)
+        page.evaluate("""() => {
+            const native = window.setTimeout;
+            window.setTimeout = (fn, ms, ...args) =>
+                typeof fn === 'function' && ms === 250
+                    ? queueMicrotask(() => fn(...args)) : native(fn, ms, ...args);
+        }""")
+        page.add_script_tag(content=bundle.read_text(encoding="utf-8"))
+        result = json.loads(page.evaluate("() => window.__GEN_parseBook(location.href)"))
+        assert result["error"] == "Reader verification is required before the episode list is available."
         browser.close()
 
 
