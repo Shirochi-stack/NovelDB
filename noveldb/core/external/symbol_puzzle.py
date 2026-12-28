@@ -104,10 +104,11 @@ def _regions(image, kind):
     found = []
     for index in range(1, count):
         x, y, w, h, area = map(int, stats[index])
-        if (18 <= w <= 85 and 15 <= h <= 85 and 150 <= area <= 2800
+        if (18 <= w <= 110 and 15 <= h <= 110 and 150 <= area <= 6000
                 and x > 1 and y > 1 and x + w < width - 1 and y + h < height - 1):
             found.append((int(round(centers[index][0])),
-                          int(round(centers[index][1])), 80))
+                          int(round(centers[index][1])),
+                          max(80, min(112, round(max(w, h) * 1.1)))))
     return found if 3 <= len(found) <= 7 else []
 
 
@@ -133,7 +134,12 @@ def solve(image_bytes, question):
     if request is None:
         return None
     kind, wanted = request
-    image = Image.open(BytesIO(image_bytes)).convert("RGB")
+    original = Image.open(BytesIO(image_bytes)).convert("RGB")
+    # The same four symbols are served at several pixel sizes. Detect and score
+    # at one width, then return taps in the image's original coordinates.
+    image = (original.resize((480, max(1, round(original.height * 480 / original.width))),
+                             Image.Resampling.BICUBIC)
+             if kind == "order" and original.width != 480 else original)
     regions = _regions(image, kind)
     if not regions:
         return None
@@ -168,4 +174,7 @@ def solve(image_bytes, question):
         if not 1 <= len(selected) <= len(regions) // 2:
             return None
         points = [(regions[i][0], regions[i][1]) for i in selected]
-    return {"kind": kind, "points": points, "width": image.width, "height": image.height}
+    if image.size != original.size:
+        points = [(round(x * original.width / image.width),
+                   round(y * original.height / image.height)) for x, y in points]
+    return {"kind": kind, "points": points, "width": original.width, "height": original.height}

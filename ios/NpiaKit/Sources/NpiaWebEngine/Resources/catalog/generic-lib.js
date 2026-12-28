@@ -2984,12 +2984,14 @@ async function bkrSymbolAnswer(root) {
     const image = root.querySelector("[data-bk-puzzle-tap] img, #im");
     if (!image?.src?.startsWith("data:image/")) return null;
     await image.decode();
-    const width = image.naturalWidth, height = image.naturalHeight;
-    if (width < 100 || height < 100 || width > 1000 || height > 1000) return null;
+    const sourceWidth = image.naturalWidth, sourceHeight = image.naturalHeight;
+    if (sourceWidth < 100 || sourceHeight < 100 || sourceWidth > 1600 || sourceHeight > 1600) return null;
+    const width = kind === "order" ? 480 : sourceWidth;
+    const height = kind === "order" ? Math.max(1, Math.round(sourceHeight * width / sourceWidth)) : sourceHeight;
     const canvas = document.createElement("canvas");
     canvas.width = width; canvas.height = height;
     const context = canvas.getContext("2d", {willReadFrequently:true});
-    context.drawImage(image, 0, 0);
+    context.drawImage(image, 0, 0, width, height);
     const rgba = context.getImageData(0, 0, width, height).data;
     let regions = [];
     if (kind === "grid") {
@@ -3039,9 +3041,10 @@ async function bkrSymbolAnswer(root) {
                 }
             }
             const w=maxX-minX+1,h=maxY-minY+1;
-            if(w>=18&&w<=85&&h>=15&&h<=85&&area>=150&&area<=2800&&
+            if(w>=18&&w<=110&&h>=15&&h<=110&&area>=150&&area<=6000&&
                 minX>1&&minY>1&&maxX<width-2&&maxY<height-2)
-                regions.push([Math.round(sumX/area),Math.round(sumY/area),80]);
+                regions.push([Math.round(sumX/area),Math.round(sumY/area),
+                    Math.max(80,Math.min(112,Math.round(Math.max(w,h)*1.1)))]);
         }
         if (regions.length<3||regions.length>7) return null;
     }
@@ -3053,7 +3056,7 @@ async function bkrSymbolAnswer(root) {
     for(let region=0;region<regions.length;region++) {
         const [x,y,size]=regions[region];
         ctx.fillStyle="#000";ctx.fillRect(0,0,side,side);
-        ctx.drawImage(image,x-size/2,y-size/2,size,size,0,0,side,side);
+        ctx.drawImage(canvas,x-size/2,y-size/2,size,size,0,0,side,side);
         const pixels=ctx.getImageData(0,0,side,side).data;
         for(let p=0;p<plane;p++) for(let channel=0;channel<3;channel++)
             tensor[region*3*plane+channel*plane+p]=(pixels[p*4+channel]/255-mean[channel])/std[channel];
@@ -3094,7 +3097,9 @@ async function bkrSymbolAnswer(root) {
         });
         if(picks.length<1||picks.length>regions.length/2) return null;
     }
-    return {kind,points:picks.map(i=>regions[i].slice(0,2)),width,height};
+    return {kind,points:picks.map(i=>[
+        Math.round(regions[i][0]*sourceWidth/width),
+        Math.round(regions[i][1]*sourceHeight/height)]),width:sourceWidth,height:sourceHeight};
 }
 
 async function waitForBkrReader(url, scrambled, displacement) {
