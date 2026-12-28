@@ -202,6 +202,45 @@ def test_bkr_book_verification_stops_reloads_and_explains_missing_list(monkeypat
         browser.close()
 
 
+@pytest.mark.parametrize("kind,puzzle", [
+    ("symbols", '<p>Flower → Fish → Moon</p><img id="im" width="100" height="100" '
+     'src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" />'),
+    ("slider", '<div data-bk-puzzle><button aria-label="\uC870\uAC01 \uBC00\uAE30">'
+     '\uC870\uAC01\uC744 \uC624\uB978\uCABD\uC73C\uB85C \uB04C\uC5B4\uC11C '
+     '\uB9DE\uCD94\uC138\uC694</button></div>'),
+])
+def test_bkr_book_notice_does_not_preempt_visible_picture_check(monkeypatch, kind, puzzle):
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        reader = ExternalScraper()
+        reader._page = page
+        notice = ("\uC790\uB3D9 \uC218\uC9D1 \uD504\uB85C\uADF8\uB7A8\uC778\uC9C0 "
+                  "\uD655\uC778\uD558\uACE0 \uC788\uC2B5\uB2C8\uB2E4")
+        challenge = f'<main role="status">{notice}{puzzle}</main>'
+        listing = ('<script data-page="app" type="application/json">'
+                   '{"props":{"episodesTotal":1}}</script>'
+                   '<a class="ep-a" href="/story/1-ep-1">1\uD654</a>')
+        page.route("**/*", lambda route: route.fulfill(
+            body=challenge, content_type="text/html; charset=utf-8"))
+        monkeypatch.setattr(reader, "_open_book_page", lambda url: bool(page.goto(url)))
+        attempts = []
+
+        def solve(target):
+            attempts.append(kind)
+            target.set_content(listing)
+            return True
+
+        monkeypatch.setattr(reader, "_bkr_try_symbols" if kind == "symbols" else
+                            "_bkr_try_puzzle", solve)
+        book = reader._bkr_parse_book(URL)
+        assert attempts == [kind]
+        assert book and len(book["chapters"]) == 1
+        assert not reader.abort_reason
+        browser.close()
+
+
 def test_bkr_reloads_scrambled_episode_before_advancing(monkeypatch):
     api = pytest.importorskip("playwright.sync_api")
     with api.sync_playwright() as pw:

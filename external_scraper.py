@@ -24425,11 +24425,8 @@ async (items) => {
                 if page.locator('a[href*="-ep-"]').count() or page.evaluate(self._BKR_VERIFICATION):
                     break
                 page.wait_for_timeout(250)
-            if not page.locator('a[href*="-ep-"]').count() and page.evaluate(self._BKR_BOT_CHECK):
-                self.abort_reason = 'Reader verification is required before the episode list is available.'
-                self.log(f'[BKR] {self.abort_reason}')
-                return None
-            if page.evaluate(self._BKR_VERIFICATION) == 'symbols':
+            verification = page.evaluate(self._BKR_VERIFICATION)
+            if verification in ('symbols', 'slider', 'refresh'):
                 self.log('[BKR] Solving the book page picture check in the hidden reader.')
                 for attempt in range(4):
                     if self._stop_requested:
@@ -24437,27 +24434,38 @@ async (items) => {
                     if page.locator('a[href*="-ep-"]').count():
                         self.log('[BKR] Book page picture check cleared.')
                         break
-                    if page.evaluate(self._BKR_VERIFICATION) == 'limited':
+                    verification = page.evaluate(self._BKR_VERIFICATION)
+                    if verification == 'limited':
                         self._bkr_rate_limited = True
                         return None
-                    if page.evaluate(self._BKR_VERIFICATION) == 'symbols':
-                        if self._bkr_try_symbols(page):
-                            self.log('[BKR] Submitted the matched book page symbols.')
-                            for _ in range(30):
-                                try:
-                                    if page.locator('a[href*="-ep-"]').count():
-                                        break
-                                except Exception as exc:
-                                    if 'context was destroyed' not in str(exc).lower():
-                                        raise
-                                page.wait_for_timeout(300)
-                        else:
-                            button = page.locator('#nw').first
-                            if not button.count():
-                                button = page.get_by_role('button', name='새 그림').first
-                            if button.count() and button.is_enabled():
-                                button.click(timeout=1500)
-                                page.wait_for_timeout(500)
+                    if verification not in ('symbols', 'slider', 'refresh'):
+                        break
+                    submitted = (self._bkr_try_symbols(page) if verification == 'symbols'
+                                 else self._bkr_try_puzzle(page) if verification == 'slider'
+                                 else False)
+                    if submitted:
+                        self.log('[BKR] Submitted the matched book page picture check.')
+                        for _ in range(30):
+                            try:
+                                if page.locator('a[href*="-ep-"]').count():
+                                    break
+                            except Exception as exc:
+                                if 'context was destroyed' not in str(exc).lower():
+                                    raise
+                            page.wait_for_timeout(300)
+                    else:
+                        button = page.locator('#nw').first
+                        if not button.count():
+                            button = page.get_by_role('button', name='새 그림').first
+                        if button.count() and button.is_enabled():
+                            button.click(timeout=1500)
+                            page.wait_for_timeout(500)
+            if (not page.locator('a[href*="-ep-"]').count()
+                    and not page.evaluate(self._BKR_VERIFICATION)
+                    and page.evaluate(self._BKR_BOT_CHECK)):
+                self.abort_reason = 'Reader verification is required before the episode list is available.'
+                self.log(f'[BKR] {self.abort_reason}')
+                return None
             page.wait_for_selector('a[href*="-ep-"]', state='attached', timeout=10000)
             book = page.evaluate(self._BKR_TOC)
             rows = {}
