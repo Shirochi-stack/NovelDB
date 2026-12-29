@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QLabel, QListWidget, QMessa
 from noveldb.core import paths
 from noveldb.core.sources import input_url_and_range
 
-EXTENSION = "https://github.com/Shirochi-stack/NovelDB/releases/download/v156/NovelDB-Selection.zip"
+EXTENSION = "https://github.com/Shirochi-stack/NovelDB/releases/download/v157/NovelDB-Selection.zip"
 
 
 def extension_button():
@@ -79,7 +79,7 @@ def collect(parent, lines, settings):
     dialog = QDialog(parent)
     dialog.setWindowTitle("Download via extension")
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel("Select a chapter in your browser and click NovelDB Selection → Copy chapter.\n"
+    layout.addWidget(QLabel("Open NovelDB Selection 1.1 on a chapter, review the detected text and click Copy chapter.\n"
                             "Add it here, then repeat for more chapters on the same site."))
     layout.addWidget(extension_button())
     items = QListWidget()

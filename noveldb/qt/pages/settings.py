@@ -681,8 +681,9 @@ def sources_form(context: AppContext) -> Form:
     if features.has_playwright():
         _hidden_browser_rows(f, context)
     f.check("Download selected text from my browser extension", "sources.browser_selection")
-    f.add_hint("Download opens a link in your default browser. Select each chapter and copy it with "
-               "the extension, then add it to an EPUB or TXT file. This overrides Use regular browser.")
+    f.add_hint("Download opens your default browser. Open NovelDB Selection 1.1 to detect chapter text "
+               "or highlight text to override detection. Copy and add each chapter to an EPUB or TXT file. "
+               "This overrides Use regular browser.")
     from noveldb.qt.browser_selection import extension_button
     f.add(extension_button())
     regular = f.check("Use regular browser (installed Chrome with an app profile)", "sources.regular_browser")
