@@ -504,11 +504,11 @@ def test_browser_selection_download(window, context, monkeypatch, tmp_path):
     from noveldb.core.settings import desktop_config as dc
     from PySide6.QtWidgets import QPushButton
 
-    assert not dc.import_config({}).sources.browser_selection
-    context.update_settings(lambda s: replace(s, sources=replace(s.sources, regular_browser=True,
-                                                                 browser_selection=True)))
-    assert dc.import_config(dc.export_config(context.settings, {})).sources.browser_selection
-    assert not window.download.regular_browser.isEnabled()
+    assert not hasattr(dc.import_config({"ext_browser_selection": True}).sources, "browser_selection")
+    monkeypatch.setattr(bridge.paths, "data_dir", lambda: tmp_path)
+    folder = bridge.extension_folder()
+    for name in ("manifest.json", "popup.html", "popup.js"):
+        assert (folder / name).read_bytes() == (bridge.paths.bundle_dir() / "browser-selection" / name).read_bytes()
     opened = []
     monkeypatch.setattr(bridge.QDesktopServices, "openUrl", lambda url: opened.append(url.host()) or True)
     raw = 'NovelDB-selection-1\n{"origin":"https://example.org","title":"One","text":"A < B & C"}'
@@ -525,7 +525,7 @@ def test_browser_selection_download(window, context, monkeypatch, tmp_path):
 
     monkeypatch.setattr(bridge.QDialog, "exec", interact)
     window.download.input.setPlainText("https://example.org:443/book?q=1")
-    window.download._download()
+    window.tools.run("browser_selection")
     assert opened == ["example.org"]
     with ZipFile(target) as book:
         chapter = next(name for name in book.namelist() if name.endswith("chapter0001.xhtml"))

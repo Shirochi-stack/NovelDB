@@ -680,14 +680,11 @@ def sources_form(context: AppContext) -> Form:
     f.add_section("Browser")
     if features.has_playwright():
         _hidden_browser_rows(f, context)
-    f.check("Download selected text from my browser extension", "sources.browser_selection")
-    f.add_hint("Download opens your default browser. Open NovelDB Selection 1.1 to detect chapter text "
-               "or highlight text to override detection. Copy and add each chapter to an EPUB or TXT file. "
-               "This overrides Use regular browser.")
+    f.check("Use regular browser (installed Chrome with an app profile)", "sources.regular_browser")
     from noveldb.qt.browser_selection import extension_button
     f.add(extension_button())
-    regular = f.check("Use regular browser (installed Chrome with an app profile)", "sources.regular_browser")
-    f._bind(regular, lambda s: regular.setEnabled(not s.sources.browser_selection))
+    f.add_hint("For optional manual imports, load this folder in your browser’s extension manager "
+               "with Developer mode → Load unpacked. Use Tools → Import browser selections.")
     f.check("Disable profile rotation", "sources.disable_profile_rotation")
     f.add_hint("With several Enter Browser profiles, auto purchase gives each locked chapter to the next "
                "profile in turn. Tick this to keep it on the profile selected on the Download page.")

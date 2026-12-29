@@ -341,7 +341,7 @@ def import_config(c: dict, base: Optional[AppSettings] = None) -> AppSettings:
         kobo_horizontal_layout=_first_bool(c, "ext_kobo_horizontal_layout", s.kobo_horizontal_layout),
         twkan_script="simplified" if c.get("ext_twkan_script") == "simplified" else "traditional",
         regular_browser=_first_bool(c, "ext_regular_browser", s.regular_browser),
-        browser_selection=_first_bool(c, "ext_browser_selection", s.browser_selection),
+
         browser_path=str(c.get("ext_browser_path") or s.browser_path or ""),
         disable_profile_rotation=_first_bool(c, "ext_disable_profile_rotation", s.disable_profile_rotation),
         webtoons_emulator_download=_first_bool(c, "ext_webtoons_emulator_download", s.webtoons_emulator_download),
@@ -621,7 +621,7 @@ def export_config(s: AppSettings, existing: Optional[dict] = None, include_secre
     c["ext_kobo_horizontal_layout"] = src.kobo_horizontal_layout
     c["ext_twkan_script"] = src.twkan_script
     c["ext_regular_browser"] = src.regular_browser
-    c["ext_browser_selection"] = src.browser_selection
+
     c["ext_browser_path"] = src.browser_path
     c["ext_browser_profiles"] = src.browser_profiles
     c["ext_browser_profile"] = src.browser_profile

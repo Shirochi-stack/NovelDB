@@ -35,6 +35,7 @@ from noveldb.qt.scale import bind_size
 TOOLS = (
     ("tag_search", "npia tag search..."),
     ("batch_file", "Open a list of links or IDs..."),
+    ("browser_selection", "Import browser selections..."),
     ("-", ""),
     ("sfc_app", "Enter App (sfc)..."),
     ("sfc_android_open", "Open the Android emulator (sfc)"),
@@ -322,6 +323,12 @@ class Tools(QObject):
                 self._done.finished.emit(tool, None, str(exc) or type(exc).__name__)
 
         self.context.browser.submit(call, log=log).add_done_callback(done)
+
+    def _browser_selection(self):
+        from noveldb.qt.browser_selection import collect
+
+        page = self.window.download
+        collect(page, split_inputs(page.input.toPlainText()) + list(self.context.cart.urls), self.context.settings)
 
     def _enter_browser(self) -> None:
         lines = split_inputs(self.window.download.input.toPlainText())

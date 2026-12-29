@@ -12,13 +12,31 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QLabel, QListWidget, QMessa
 from noveldb.core import paths
 from noveldb.core.sources import input_url_and_range
 
-EXTENSION = "https://github.com/Shirochi-stack/NovelDB/releases/download/v157/NovelDB-Selection.zip"
+
+def extension_folder():
+    source = paths.bundle_dir() / "browser-selection"
+    folder = paths.data_dir() / "browser-selection"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in ("manifest.json", "popup.html", "popup.js"):
+        data = (source / name).read_bytes()
+        output = QSaveFile(str(folder / name))
+        if not output.open(QIODevice.WriteOnly) or output.write(data) != len(data) or not output.commit():
+            raise OSError(output.errorString())
+    return folder
 
 
 def extension_button():
-    button = QPushButton("Get NovelDB Selection extension")
-    button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(EXTENSION)))
-    button.setToolTip("Unzip, then choose Load unpacked in your Chromium browser’s extensions developer mode.")
+    button = QPushButton("Open bundled extension folder")
+
+    def show_folder():
+        try:
+            folder = extension_folder()
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                QMessageBox.information(button, "Extension folder", str(folder))
+        except OSError as exc:
+            QMessageBox.warning(button, "Cannot prepare extension", str(exc))
+
+    button.clicked.connect(show_folder)
     return button
 
 
@@ -77,7 +95,7 @@ def collect(parent, lines, settings):
         url.setPort(-1)
     origin = f"{url.scheme()}://{url.authority(QUrl.FullyEncoded)}"
     dialog = QDialog(parent)
-    dialog.setWindowTitle("Download via extension")
+    dialog.setWindowTitle("Import browser selections")
     layout = QVBoxLayout(dialog)
     layout.addWidget(QLabel("Open NovelDB Selection 1.1 on a chapter, review the detected text and click Copy chapter.\n"
                             "Add it here, then repeat for more chapters on the same site."))

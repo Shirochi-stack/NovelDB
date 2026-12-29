@@ -32,6 +32,8 @@ def here(*parts):
 datas = [(here("icon.ico"), "."), (here("dpi_setup.py"), "."), (here("assets", "app-icon.png"), "assets"),
          (here("assets", "cart-icon.png"), "assets"), (here("assets", "download-icon.png"), "assets"),
          (here("assets", "halgakos-cover.png"), "assets"), (here("assets", "mining-icon.png"), "assets")]
+for name in ("manifest.json", "popup.html", "popup.js"):
+    datas.append((here("browser-selection", name), "browser-selection"))
 if VARIANT.webengine:  # the Catalog page's bridge script (shared with the mobile apps), the generic search page
     datas.append((here("noveldb", "qt", "catalog", "catalog-bridge.js"), os.path.join("noveldb", "qt", "catalog")))
     for name in ("index.html", "generic.js", "top-start.js", "instant-boot.js", "instant.js", "halgakos-loading.webp", "icon-cart.webp", "icon-mining.webp"):
