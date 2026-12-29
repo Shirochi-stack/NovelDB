@@ -1,6 +1,7 @@
 package com.shirochi.npia.sources.npia
 
 import com.shirochi.npia.core.ChapterRef
+import com.shirochi.npia.core.CapturedResponse
 import com.shirochi.npia.core.LogLevel
 import com.shirochi.npia.core.SecretKey
 import com.shirochi.npia.core.SharedCookies
@@ -35,7 +36,10 @@ internal class NpiaBrowserFallback {
         if ((misses[bookId] ?: 0) >= MISSES) return null
         context.logger.log(LogLevel.INFO, "Browser fallback: opening ${ref.title} in the browser.")
         val reason = try {
-            when (val payload = capture(ref, context)?.let(NpiaParser::validatePayload)) {
+            val captured = capture(ref, context)
+            val payload = captured?.takeIf { it.status == 200 }?.body
+                ?.takeIf { it.isNotBlank() }?.let(NpiaParser::validatePayload)
+            when (payload) {
                 is NpiaParser.Payload.Segments -> {
                     misses.remove(bookId)
                     context.logger.log(LogLevel.INFO, "Browser fallback: read ${ref.title}.")
@@ -43,7 +47,11 @@ internal class NpiaBrowserFallback {
                 }
                 is NpiaParser.Payload.Blocked -> payload.reason
                 is NpiaParser.Payload.Invalid -> payload.reason
-                null -> "no chapter content"
+                null -> when {
+                    captured == null -> "viewer_data response was not captured"
+                    captured.status != 200 -> "viewer_data returned HTTP ${captured.status}"
+                    else -> "viewer_data returned an empty body"
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -62,7 +70,7 @@ internal class NpiaBrowserFallback {
         null
     }
 
-    private suspend fun capture(ref: ChapterRef, context: SourceContext): String? {
+    private suspend fun capture(ref: ChapterRef, context: SourceContext): CapturedResponse? {
         // Only an account's key: a guest key would hide a sign-in made in the web view.
         val key = context.secrets.get(SecretKey.NPIA_LOGIN_KEY)?.takeIf { it.isNotEmpty() }
         val site = "https://${NpiaParser.HOST}/"
@@ -82,7 +90,7 @@ internal class NpiaBrowserFallback {
                 } catch (e: WebLoadTimeoutException) {
                     // The chapter may have arrived although the page is still loading.
                 }
-                page.waitForResponse(pattern, WAIT_SECONDS.toDouble())?.takeIf { it.status == 200 }?.body
+                page.waitForResponse(pattern, WAIT_SECONDS.toDouble())
             }
         } finally {
             if (swap) {

@@ -247,7 +247,7 @@ class TextSettings:
 class NpiaSettings:
     auto_login: bool = True
     include_notices: bool = True
-    use_browser_fallback: bool = True
+    use_browser_fallback: bool = False
     engine: str = "native"
     mapping_path: str = ""
     tag_age_filter: str = ""

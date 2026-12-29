@@ -215,7 +215,7 @@ public struct NpiaSettings: Codable, Sendable, Equatable {
 
     public var autoLogin = false
     public var includeNotices = true
-    public var useBrowserFallback = true
+    public var useBrowserFallback = false
     public var tagAgeFilter = "15"
     public var tagSelectedTags: [String] = []
     public var tagCustomTags = ""

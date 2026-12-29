@@ -167,6 +167,7 @@ public struct NpiaAdapter: SourceAdapter {
                 return .content(ChapterContent(ref: ref, html: rendered.html, images: rendered.images))
             }
         }
-        return .failed(ref, message: "failed after \(attempts) attempts (\(lastProblem))")
+        let accessHint = lastProblem == "empty response body" ? "; check whether this chapter opens in the site with the same account" : ""
+        return .failed(ref, message: "failed after \(attempts) attempts (\(lastProblem)\(accessHint))")
     }
 }

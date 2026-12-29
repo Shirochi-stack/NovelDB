@@ -301,7 +301,7 @@ data class TextSettings(
 data class NpiaSettings(
     val autoLogin: Boolean = false,
     val includeNotices: Boolean = true,
-    val useBrowserFallback: Boolean = true,
+    val useBrowserFallback: Boolean = false,
     val tagAgeFilter: String = "15",
     val tagSelectedTags: List<String> = emptyList(),
     val tagCustomTags: String = "",

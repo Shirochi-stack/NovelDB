@@ -374,6 +374,37 @@ final class NpiaAdapterTests: XCTestCase {
         XCTAssertTrue(linked.images.isEmpty)
     }
 
+    func testEmptyViewerBodyExplainsAccessAfterBoundedRetries() async throws {
+        let http = RoutingHTTP { _, _ in (200, "") }
+        let ctx = context(http) { $0.shared.maxRetries = 10 }
+        XCTAssertFalse(ctx.settings.npia.useBrowserFallback)
+        let adapter = NpiaAdapter(cookies: RecordingJar(), retryDelay: { _ in 0 })
+        let book = BookInfo(source: .npia, id: "b", url: URL(string: "https://\(host)/novel/1")!, title: "B")
+        let failed = try await adapter.parseChapter(ChapterRef(id: "1", index: 1, title: "One"), book: book, context: ctx)
+        if case .failed(_, let message) = failed {
+            XCTAssertTrue(message.contains("5 attempts"), message)
+            XCTAssertTrue(message.contains("same account"), message)
+        } else {
+            XCTFail("an empty response should give an access hint")
+        }
+        XCTAssertEqual(http.requests.count, 5)
+    }
+
+    func testBrowserFallbackReportsAnEmptyCapturedResponse() async throws {
+        let logger = CollectingLogger()
+        var ctx = context(RoutingHTTP { _, _ in (500, "") }) {
+            $0.shared.maxRetries = 1
+            $0.npia.useBrowserFallback = true
+        }
+        ctx.web = ViewerWeb("")
+        ctx.logger = logger
+        let adapter = NpiaAdapter(cookies: RecordingJar(), retryDelay: { _ in 0 })
+        let book = BookInfo(source: .npia, id: "b", url: URL(string: "https://\(host)/novel/1")!, title: "B")
+        let result = try await adapter.parseChapter(ChapterRef(id: "1", index: 1, title: "One"), book: book, context: ctx)
+        if case .failed = result {} else { XCTFail("an empty viewer response must fail") }
+        XCTAssertTrue(logger.lines.contains { $0.contains("viewer_data returned an empty body") })
+    }
+
     func testParseChapterResults() async throws {
         let http = RoutingHTTP { request, count in
             switch request.url.lastPathComponent {

@@ -308,7 +308,8 @@ public struct DownloadPipeline: Sendable {
         shared.rangeTo = requested.rangeTo
         logger.log(.info, "\(book.title): \(book.chapters.count) chapters")
         logger.log(.info, "Source \(source.rawValue) read through \(opened.engine.title); formats \(shared.formats.map { $0.rawValue }.joined(separator: ", "))")
-        logger.log(.debug, "Settings: \(shared.threads) threads, \(shared.intervalMin)-\(shared.intervalMax) s between requests, range \(shared.rangeFrom.map(String.init) ?? "start")-\(shared.rangeTo.map(String.init) ?? "end"), skip paid \(shared.skipPaid)")
+        let browserStatus = source == .npia ? ", browser fallback \(settings.npia.useBrowserFallback ? "on" : "off")" : ""
+        logger.log(.debug, "Settings: \(shared.threads) threads, \(shared.intervalMin)-\(shared.intervalMax) s between requests, range \(shared.rangeFrom.map(String.init) ?? "start")-\(shared.rangeTo.map(String.init) ?? "end"), skip paid \(shared.skipPaid)\(browserStatus)")
 
         let unlocked = try await autoPurchase(adapter, book: book, shared: shared, context: context)
         let chaptersNow = book.chapters.map { chapter -> ChapterRef in

@@ -408,6 +408,35 @@ class NpiaAdapterTest {
     }
 
     @Test
+    fun emptyViewerBodyExplainsAccessAfterBoundedRetries() = runTest {
+        val http = RoutingHttp { _, _ -> 200 to "" }
+        val settings = AppSettings(shared = SharedSettings(maxRetries = 10))
+        assertFalse(settings.npia.useBrowserFallback)
+        val context = SourceContext(http, UnavailableWebEngine, InMemorySecretStore(), settings)
+        val adapter = NpiaAdapter(RecordingJar()) { 0.0 }
+        val book = BookInfo(SourceId.NPIA, "b", "https://$HOST/novel/1", "B")
+        val failed = adapter.parseChapter(ChapterRef("1", 1, "One"), book, context) as ChapterResult.Failed
+        assertTrue(failed.message, failed.message.contains("5 attempts"))
+        assertTrue(failed.message, failed.message.contains("same account"))
+        assertEquals(5, http.requests.size)
+    }
+
+    @Test
+    fun browserFallbackReportsAnEmptyCapturedResponse() = runTest {
+        val lines = mutableListOf<String>()
+        val context = SourceContext(
+            RoutingHttp { _, _ -> 500 to "" }, ViewerWeb(""), InMemorySecretStore(),
+            AppSettings(shared = SharedSettings(maxRetries = 1), npia = NpiaSettings(useBrowserFallback = true)),
+            JobLogging { _, message -> lines += message },
+        )
+        val result = NpiaAdapter(RecordingJar()) { 0.0 }.parseChapter(
+            ChapterRef("1", 1, "One"), BookInfo(SourceId.NPIA, "b", "https://$HOST/novel/1", "B"), context,
+        )
+        assertTrue(result is ChapterResult.Failed)
+        assertTrue(lines.any { it.contains("viewer_data returned an empty body") })
+    }
+
+    @Test
     fun browserFallbackKeepsChapterImages() = runTest {
         val book = BookInfo(SourceId.NPIA, "b", "https://$HOST/novel/1", "B")
         val image = "https://$IMAGE_HOST/imagebox/x/y.gif"

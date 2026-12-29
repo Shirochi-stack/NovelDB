@@ -19,9 +19,16 @@ from noveldb.core.external.browser_worker import BrowserWorker
 from noveldb.core.npia import pipeline
 from noveldb.core.npia.ids import SITE_DOMAIN
 from noveldb.core.npia.job import NpiaJob
+from noveldb.core.settings.desktop_config import import_config
 from noveldb.core.settings.model import AppSettings
 
 GOOD = json.dumps({"s": [{"text": "from the browser"}]})
+
+
+def test_browser_fallback_defaults_off_without_overriding_saved_choice():
+    assert not AppSettings().npia.use_browser_fallback
+    assert not import_config({}).npia.use_browser_fallback
+    assert import_config({"use_browser_fallback": True}).npia.use_browser_fallback
 
 
 class Scraper:

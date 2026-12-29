@@ -20,16 +20,22 @@ actor NpiaBrowserFallback {
         try Task.checkCancellation()
         guard misses[bookID, default: 0] < Self.maxMisses else { return nil }
         context.logger.log(.info, "Browser fallback: opening \(ref.title) in the browser.")
-        var reason = "no chapter content"
+        var reason = "viewer_data response was not captured"
         do {
-            if let text = try await Self.capture(ref, context: context) {
-                switch NpiaParser.validatePayload(text) {
-                case .success:
-                    misses[bookID] = nil
-                    context.logger.log(.info, "Browser fallback: read \(ref.title).")
-                    return text
-                case .failure(.blocked(let why)), .failure(.invalid(let why)):
-                    reason = why
+            if let captured = try await Self.capture(ref, context: context) {
+                if captured.status != 200 {
+                    reason = "viewer_data returned HTTP \(captured.status)"
+                } else if captured.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    reason = "viewer_data returned an empty body"
+                } else {
+                    switch NpiaParser.validatePayload(captured.body) {
+                    case .success:
+                        misses[bookID] = nil
+                        context.logger.log(.info, "Browser fallback: read \(ref.title).")
+                        return captured.body
+                    case .failure(.blocked(let why)), .failure(.invalid(let why)):
+                        reason = why
+                    }
                 }
             }
         } catch is CancellationError {
@@ -47,17 +53,16 @@ actor NpiaBrowserFallback {
     }
 
     /// The web view shares the session cookie `NpiaAuth.prepare` stored.
-    private static func capture(_ ref: ChapterRef, context: SourceContext) async throws -> String? {
+    private static func capture(_ ref: ChapterRef, context: SourceContext) async throws -> CapturedResponse? {
         let pattern = "/proc/viewer_data/\(ref.id)"
-        return try await context.web.withPage(profile: WebProfile.external) { (page: any WebPageDriving) -> String? in
+        return try await context.web.withPage(profile: WebProfile.external) { (page: any WebPageDriving) -> CapturedResponse? in
             await page.startCapture(patterns: [pattern])
             do {
                 try await page.load(NpiaParser.viewerURL(ref.id), until: .domContentLoaded, timeout: Self.wait)
             } catch WebEngineError.timeout {
                 // The chapter may have arrived although the page is still loading.
             }
-            guard let found = try await page.waitForResponse(containing: pattern, timeout: Self.wait), found.status == 200 else { return nil }
-            return found.body
+            return try await page.waitForResponse(containing: pattern, timeout: Self.wait)
         }
     }
 

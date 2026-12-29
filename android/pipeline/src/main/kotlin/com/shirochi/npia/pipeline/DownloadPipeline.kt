@@ -168,12 +168,15 @@ class DownloadPipeline(
         val http = httpFactory(settings.effective(adapter.id))
         val context = SourceContext(http, web, secrets, settings, logger, ocr = ocr)
         val first = settings.effective(adapter.id)
+        val browserStatus = if (adapter.id == SourceId.NPIA) {
+            ", browser fallback ${if (settings.npia.useBrowserFallback) "on" else "off"}"
+        } else ""
         logger.log(LogLevel.INFO, "Starting ${adapter.id.raw} download: $url")
         logger.log(
             LogLevel.DEBUG,
             "Settings: formats ${first.formats.joinToString("/") { it.raw }}, ${first.threads} threads, " +
                 "${first.maxRetries} retries, pause ${first.intervalRange.first}-${first.intervalRange.second} s, " +
-                "cache ${if (first.useCache) "on" else "off"}",
+                "cache ${if (first.useCache) "on" else "off"}$browserStatus",
         )
 
         onPhase(JobPhase.FetchingBook)

@@ -176,7 +176,8 @@ class NpiaAdapter(
                 is NpiaParser.Payload.Segments -> return render(ref, payload, context)
             }
         }
-        return ChapterResult.Failed(ref, "failed after $attempts attempts ($lastProblem)")
+        val accessHint = if (lastProblem == "empty response body") "; check whether this chapter opens in the site with the same account" else ""
+        return ChapterResult.Failed(ref, "failed after $attempts attempts ($lastProblem$accessHint)")
     }
 
     private companion object {
