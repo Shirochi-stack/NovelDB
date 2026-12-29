@@ -498,6 +498,41 @@ def test_moving_elsewhere_folds_the_log_while_idle(window, qtbot):
     assert not window._log_open
 
 
+def test_browser_selection_download(window, context, monkeypatch, tmp_path):
+    from zipfile import ZipFile
+    from noveldb.qt import browser_selection as bridge
+    from noveldb.core.settings import desktop_config as dc
+    from PySide6.QtWidgets import QPushButton
+
+    assert not dc.import_config({}).sources.browser_selection
+    context.update_settings(lambda s: replace(s, sources=replace(s.sources, regular_browser=True,
+                                                                 browser_selection=True)))
+    assert dc.import_config(dc.export_config(context.settings, {})).sources.browser_selection
+    assert not window.download.regular_browser.isEnabled()
+    opened = []
+    monkeypatch.setattr(bridge.QDesktopServices, "openUrl", lambda url: opened.append(url.host()) or True)
+    raw = 'NovelDB-selection-1\n{"origin":"https://example.org","title":"One","text":"A < B & C"}'
+    with pytest.raises(ValueError):
+        bridge.selection(raw, "https://other.example.org")
+    target = tmp_path / "book.epub"
+    monkeypatch.setattr(bridge.QFileDialog, "getSaveFileName", lambda *args: (str(target), "EPUB"))
+    monkeypatch.setattr(bridge.QGuiApplication, "clipboard", lambda: type("Clip", (), {"text": lambda _: raw})())
+
+    def interact(dialog):
+        buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+        buttons["Add from clipboard"].click()
+        buttons["Save EPUB or TXT…"].click()
+
+    monkeypatch.setattr(bridge.QDialog, "exec", interact)
+    window.download.input.setPlainText("https://example.org:443/book?q=1")
+    window.download._download()
+    assert opened == ["example.org"]
+    with ZipFile(target) as book:
+        chapter = next(name for name in book.namelist() if name.endswith("chapter0001.xhtml"))
+        assert b"A &lt; B &amp; C" in book.read(chapter)
+    assert not context.runner.jobs
+
+
 def test_enter_browser_is_off_while_a_download_runs(window, context, qtbot, monkeypatch):
     import threading
 

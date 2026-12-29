@@ -142,8 +142,7 @@ class DownloadPage(QWidget):
         context.hub.jobChanged.connect(lambda _job_id: self._update_enter_browser())
         self._update_enter_browser()
         self.regular_browser = QCheckBox("Use regular browser")
-        self.regular_browser.setToolTip("Use your installed Chrome profile (signed-in sites) instead of the "
-                                        "downloader's own browser.")
+        self.regular_browser.setToolTip("Use installed Chrome with the selected app profile.")
         self.regular_browser.toggled.connect(lambda on: context.update_settings(
             lambda s: replace(s, sources=replace(s.sources, regular_browser=on))))
         # Enter Browser profiles: each keeps its own sign-in sessions, so several accounts of one site
@@ -524,6 +523,8 @@ class DownloadPage(QWidget):
             self.folder.setText(s.output.output_dir)
         set_quietly(self.ask_each_time, s.output.ask_each_time)
         set_quietly(self.regular_browser, s.sources.regular_browser)
+        self.regular_browser.setEnabled(not s.sources.browser_selection)
+        self._update_download_button()
         self._show_profiles(s.sources.browser_profiles, s.sources.browser_profile)
         set_quietly(self.shutdown, s.output.shutdown_after_success)
 
@@ -794,6 +795,11 @@ class DownloadPage(QWidget):
                                      "With Generate on stop, what was downloaded is still written: "
                                      "press Stop again to skip that too.")
             return
+        if self.context.settings.sources.browser_selection:
+            self.download.setEnabled(bool(self.input.toPlainText().strip()) or bool(len(self.context.cart)))
+            self.download.setText("Download via extension")
+            self.download.setToolTip("Collect selected text from your default browser.")
+            return
         count = len(self._download_lines())
         self.download.setEnabled(count > 0)
         self.download.setText(f"Download {count}" if count > 1 else "Download")
@@ -802,6 +808,11 @@ class DownloadPage(QWidget):
     def _download(self) -> None:
         if self._stop_mode():
             self.context.runner.cancel_all()
+            return
+        if self.context.settings.sources.browser_selection:
+            from noveldb.qt.browser_selection import collect
+            lines = split_inputs(self.input.toPlainText()) + list(self.context.cart.urls)
+            collect(self, lines, self.context.settings)
             return
         # One press queues the links above and the link cart; queued links leave the cart. The
         # links stay in the box, so a book can be queued again with other settings.

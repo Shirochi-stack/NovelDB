@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "NovelDB Selection",
+  "version": "1.0",
+  "description": "Copy selected chapter text and its title to the clipboard for NovelDB.",
+  "permissions": ["activeTab", "scripting", "clipboardWrite"],
+  "action": {"default_popup": "popup.html"}
+}
