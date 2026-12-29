@@ -498,6 +498,17 @@ def test_moving_elsewhere_folds_the_log_while_idle(window, qtbot):
     assert not window._log_open
 
 
+def test_everyday_chrome_warning(window):
+    from PySide6.QtWidgets import QCheckBox
+
+    boxes = [box for box in window.findChildren(QCheckBox) if box.text().startswith("Use everyday Chrome")]
+    assert len(boxes) == 2
+    for box in boxes:
+        assert not box.icon().isNull()
+        assert "Experimental" in box.toolTip()
+        assert box.accessibleDescription() == box.toolTip()
+
+
 def test_signed_in_chrome_setup_button(window, monkeypatch):
     from PySide6.QtWidgets import QPushButton
     from noveldb.core import browser_install

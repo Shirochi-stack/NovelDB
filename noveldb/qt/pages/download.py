@@ -146,8 +146,7 @@ class DownloadPage(QWidget):
         self.regular_browser.toggled.connect(lambda on: context.update_settings(
             lambda s: replace(s, sources=replace(s.sources, regular_browser=on))))
         self.signed_in_browser = QCheckBox("Use everyday Chrome")
-        self.signed_in_browser.setToolTip("Overrides Use regular browser for downloads. "
-                                           "Uses your running Chrome session. Enable chrome://inspect/#remote-debugging.")
+        icons.mark_experimental_chrome(self.signed_in_browser)
         self.signed_in_browser.toggled.connect(lambda on: context.update_settings(
             lambda s: replace(s, sources=replace(s.sources, signed_in_browser=on))))
         # Enter Browser profiles: each keeps its own sign-in sessions, so several accounts of one site

@@ -11,7 +11,7 @@ from html import escape
 
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QAbstractButton
+from PySide6.QtWidgets import QAbstractButton, QStyle
 
 from noveldb.core import paths
 from noveldb.qt.scale import on_scale, ui_scale
@@ -40,3 +40,12 @@ def inline(name: str, size: int = 20) -> str:
     """The artwork as rich text, for labels and messages."""
     px = ui_scale.px(size)
     return f'<img src="{escape(path(name))}" width="{px}" height="{px}" style="vertical-align: middle">'
+
+
+def mark_experimental_chrome(button: QAbstractButton) -> None:
+    warning = ("Experimental. Testing is limited and some chapters may fail to download. "
+               "This uses your running Chrome session and overrides Use regular browser. "
+               "Only approve connection requests you started in NovelDB.")
+    button.setIcon(button.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning))
+    button.setToolTip(warning)
+    button.setAccessibleDescription(warning)
