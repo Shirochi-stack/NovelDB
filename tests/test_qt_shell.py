@@ -498,6 +498,41 @@ def test_moving_elsewhere_folds_the_log_while_idle(window, qtbot):
     assert not window._log_open
 
 
+def test_signed_in_chrome_setup_button(window, monkeypatch):
+    from PySide6.QtWidgets import QPushButton
+    from noveldb.core import browser_install
+
+    opened = []
+    monkeypatch.setattr(browser_install, "open_chrome_setup", lambda: opened.append(True) or False)
+    page = window.download
+    assert page.chrome_help.isHidden()
+    page.signed_in_browser.click()
+    assert not page.chrome_help.isHidden()
+    assert not opened
+    next(b for b in page.chrome_help.findChildren(QPushButton) if b.text() == "Open Chrome setup").click()
+    assert opened == [True]
+    assert browser_install.CHROME_SETUP_URL in page.chrome_status.text()
+    page.signed_in_browser.click()
+    assert page.chrome_help.isHidden()
+
+
+def test_signed_in_download_includes_cart(window, context):
+    page = window.download
+    page.regular_browser.setChecked(True)
+    page.signed_in_browser.click()
+    assert not page.regular_browser.isEnabled()
+    context.cart.add(CartItem("12345", "A"))
+    page.add_lines(["https://example.org/book 1,3"])
+    page._detect()
+    page.download.click()
+    assert context.runner.wait_idle(5)
+    assert [(j.engine, j.range_override) for j in context.runner.jobs] == [
+        ("browser", "1,3"), ("browser", "")]
+    assert not context.cart.urls
+    page.signed_in_browser.click()
+    assert page.regular_browser.isEnabled() and page.regular_browser.isChecked()
+
+
 def test_browser_selection_download(window, context, monkeypatch, tmp_path):
     from zipfile import ZipFile
     from noveldb.qt import browser_selection as bridge

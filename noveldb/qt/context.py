@@ -153,6 +153,8 @@ class AppContext(QObject):
         updated = change(self.settings)
         if updated == self.settings:
             return
+        if self.browser and self.settings.sources.signed_in_browser and not updated.sources.signed_in_browser:
+            self.browser.disconnect_everyday()
         self.settings = updated
         net_timeouts.configure_from(updated)
         browser_install.configure_from(updated)
@@ -262,13 +264,14 @@ class AppContext(QObject):
         jobs = []
         from noveldb.core.sources import input_url_and_range
 
+        engine = "browser" if self.settings.sources.signed_in_browser else self.settings.npia.engine
         for line in split_inputs(text):
             url, range_override = input_url_and_range(line)
             source = detect_source(url)
             if source is None:
                 continue
             jobs.append(Job(url, range_override=range_override,
-                            source=source, engine=engine_for(url, source, self.settings.npia.engine),
+                            source=source, engine=engine_for(url, source, engine),
                             output_dir=output_dir))
         return self.runner.submit(jobs)
 

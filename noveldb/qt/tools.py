@@ -336,6 +336,9 @@ class Tools(QObject):
 
     def enter_browser(self, url=None) -> None:
         """The visible login browser (the downloader's saved profile), opened on `url`."""
+        if self.context.settings.sources.signed_in_browser:
+            self.context.hub.log("", "Use your everyday Chrome to sign in. Enable chrome://inspect/#remote-debugging.")
+            return
         regular, message = login_browser_mode(url, self.context.settings.sources.regular_browser,
                                               detect_source(url) if url else None)
         self.context.hub.log("", message)

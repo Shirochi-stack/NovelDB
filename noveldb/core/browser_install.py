@@ -66,6 +66,22 @@ def chrome_candidates() -> list:
             shutil.which("google-chrome") or ""]
 
 
+CHROME_SETUP_URL = "chrome://inspect/#remote-debugging"
+
+
+def open_chrome_setup() -> bool:
+    """Request a visible setup window in installed Chrome using its normal profile."""
+    chrome = _first(chrome_candidates())
+    if not chrome:
+        return False
+    try:
+        from noveldb.core.chrome_setup import launch
+        launch(chrome, CHROME_SETUP_URL)
+    except OSError:
+        return False
+    return True
+
+
 def edge_candidates() -> list:
     if sys.platform == "win32":
         return _windows_candidates("Microsoft", "Edge", "Application", "msedge.exe")

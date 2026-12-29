@@ -14,6 +14,53 @@ URL = f"https://020.{DOMAIN}/story"
 PROSE = "그녀는 창문을 열고 조용히 밖을 내다보았다. " * 20
 
 
+@pytest.mark.parametrize("case", ["missing", "hidden", "unloaded", "unrelated", "readable", "delayed", "replaced", "short"])
+def test_bkr_no_picture_without_visible_reader_image(case):
+    import shutil
+    import subprocess
+    from noveldb.core.external.extension_reader import _extension_files
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node required to exercise the bundled reader")
+    script = (_extension_files() / "content.js").read_text(encoding="utf8")
+    fixture = r"""
+const mode = process.argv[2];
+global.location = {hostname: process.argv[3], pathname: "/1-ep-test"};
+let now = 0;
+Date.now = () => now;
+global.setTimeout = (fn, ms) => { now += ms; fn(); };
+const element = {closest: () => null, getClientRects: () => [{}], checkVisibility: () => true};
+const prose = {...element, tagName:"P", querySelector: () => null, get innerText() {
+    if (mode === "short") return "봄 눈 밤 별 ".repeat(20);
+    if (mode === "replaced" && now >= 20000 && now < 25000) return "";
+    return mode === "readable" || (mode === "delayed" && now >= 24000) ? "가".repeat(80) : "각".repeat(300);
+}};
+const article = {...element, querySelector: () => prose, querySelectorAll: () => [prose]};
+const control = {getClientRects: () => [{}], checkVisibility: () => true, textContent:"question"};
+const img = {...control, tagName:"IMG", src:"data:image/png;base64,AA==",
+    naturalWidth:mode === "unloaded" ? 0 : 300, checkVisibility: () => mode !== "hidden",
+    getBoundingClientRect: () => ({width:300, height:200})};
+const root = {
+    querySelector: key => key.includes(" img") ? (mode === "missing" ? null : img) : control,
+    querySelectorAll: key => mode === "missing" ? [] : [img]
+};
+global.document = {body:root, querySelectorAll: () => [article], querySelector: key =>
+    ["unrelated", "delayed", "replaced"].includes(mode) ? null : root};
+global.chrome = {runtime:{sendMessage: msg => {
+    if (msg.op === "hello") return {id:"test"};
+    console.log(msg.reason || msg.op, now);
+    process.exit(0);
+}}};
+"""
+    result = subprocess.run([node, "-", case, DOMAIN], input=(fixture + script).encode(),
+                            capture_output=True, timeout=5, check=True)
+    outcome, elapsed = result.stdout.split()
+    assert outcome == (b"result" if case in ("readable", "delayed", "short") else b"scrambled")
+    expected = {"readable": 0, "short": 0, "delayed": 24000, "replaced": 55000}.get(case, 30000)
+    assert expected <= int(elapsed) < expected + 700
+
+
 def test_cancelled_hidden_reader_close_skips_session_relaunch(monkeypatch):
     import subprocess
     from types import SimpleNamespace

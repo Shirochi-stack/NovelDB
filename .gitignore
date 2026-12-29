@@ -42,6 +42,7 @@ _build_info.py
 /data/queue.json
 /data/upload-history.json
 /data/webengine/
+/data/signed-reader-*/
 /data/engines/
 /data/ocr-models/
 /data/*.tmp

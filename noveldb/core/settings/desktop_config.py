@@ -340,6 +340,7 @@ def import_config(c: dict, base: Optional[AppSettings] = None) -> AppSettings:
         nweb_store_cover=_first_bool(c, "ext_syosetu_amazon_cover", s.nweb_store_cover),
         kobo_horizontal_layout=_first_bool(c, "ext_kobo_horizontal_layout", s.kobo_horizontal_layout),
         twkan_script="simplified" if c.get("ext_twkan_script") == "simplified" else "traditional",
+        signed_in_browser=_first_bool(c, "ext_signed_in_browser", s.signed_in_browser),
         regular_browser=_first_bool(c, "ext_regular_browser", s.regular_browser),
 
         browser_path=str(c.get("ext_browser_path") or s.browser_path or ""),
@@ -620,6 +621,7 @@ def export_config(s: AppSettings, existing: Optional[dict] = None, include_secre
     c["ext_syosetu_amazon_cover"] = src.nweb_store_cover
     c["ext_kobo_horizontal_layout"] = src.kobo_horizontal_layout
     c["ext_twkan_script"] = src.twkan_script
+    c["ext_signed_in_browser"] = src.signed_in_browser
     c["ext_regular_browser"] = src.regular_browser
 
     c["ext_browser_path"] = src.browser_path

@@ -681,6 +681,10 @@ def sources_form(context: AppContext) -> Form:
     if features.has_playwright():
         _hidden_browser_rows(f, context)
     f.check("Use regular browser (installed Chrome with an app profile)", "sources.regular_browser")
+    f.check("Use everyday Chrome for browser downloads (overrides Use regular browser)", "sources.signed_in_browser")
+    f.add_hint("Download opens Chrome setup if needed. Enable remote debugging and allow the connection "
+               "when Download asks. NovelDB uses new tabs in that session. If Chrome is unavailable, "
+               "the download stops without opening an app profile.")
     from noveldb.qt.browser_selection import extension_button
     f.add(extension_button())
     f.add_hint("For optional manual imports, load this folder in your browser’s extension manager "

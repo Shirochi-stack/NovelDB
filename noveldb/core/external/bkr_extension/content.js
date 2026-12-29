@@ -9,37 +9,43 @@
         catch { return {}; }
     };
     const current = () => {
-        const root = document.querySelector(
+        const roots = document.querySelectorAll(
             "article.novel-reader, .novel-reader-wrap article, .novel-reader, #novel_content, " +
             ".novel-content, .novel_content, .chapter-content, .episode-content");
-        if (!root) return [];
-        const copy = root.cloneNode(true);
-        copy.querySelectorAll(
-            'script,style,noscript,button,iframe,ins,nav,header,aside,footer,details,section,form,' +
-            '[hidden],[class*="banner"],[class*="comment"],[class*="series-card"]'
-        ).forEach(node => node.remove());
-        copy.querySelectorAll("br").forEach(node => node.replaceWith("\n"));
-        const parts = [];
-        for (const node of copy.querySelectorAll("p,img")) {
-            if (node.tagName === "IMG") {
-                const source = node.getAttribute("data-src") || node.getAttribute("src");
-                if (source) {
-                    try {
-                        const url = new URL(source, location.href);
-                        if (/^https?:$/.test(url.protocol)) parts.push({url: url.href});
-                    } catch { /* Ignore a broken image reference. */ }
+        const excluded = 'button,iframe,ins,nav,header,aside,footer,details,form,' +
+            '[class*="banner"],[class*="comment"],[class*="series-card"]';
+        // A detached clone loses CSS visibility and can include hidden placeholder text.
+        let fallback = [];
+        for (const root of roots) {
+            if (root.closest(excluded)) continue;
+            const parts = [];
+            const blocks = "p,div,section,article,blockquote";
+            const nodes = [root, ...root.querySelectorAll(blocks + ",img")];
+            for (const node of nodes) {
+                if (node.closest(excluded) || !visible(node)) continue;
+                if (node.tagName !== "IMG" && node.querySelector(blocks + "," + excluded)) continue;
+                if (node.tagName === "IMG") {
+                    const source = node.getAttribute("data-src") || node.getAttribute("src");
+                    if (source) {
+                        try {
+                            const url = new URL(source, location.href);
+                            if (/^https?:$/.test(url.protocol)) parts.push({url: url.href});
+                        } catch { /* Ignore a broken image reference. */ }
+                    }
+                    continue;
                 }
-                continue;
+                const value = node.innerText.normalize("NFC").replace(
+                    /[\u200B-\u200F\u202A-\u202F\u2060-\u2069\uFEFF\u00AD]/g, ""
+                ).replace(/[\u2028\u2029]/g, "\n").replace(/\u00a0/g, " ").trim();
+                if (value && !value.includes("\uB313\uAE00\uC744 \uBD88\uB7EC\uC624\uB294 \uC911") &&
+                    !value.startsWith("\uC774 \uC791\uD488\uC740 \uAD6C\uAE00\uC5D0\uC11C")) parts.push({text: value});
             }
-            const value = node.textContent.replace(
-                /[\u200B-\u200F\u202A-\u202F\u2060-\u2069\uFEFF\u00AD]/g, ""
-            ).replace(/[\u2028\u2029]/g, "\n").replace(/\u00a0/g, " ").trim();
-            if (value && !value.includes("\uB313\uAE00\uC744 \uBD88\uB7EC\uC624\uB294 \uC911") &&
-                !value.startsWith("\uC774 \uC791\uD488\uC740 \uAD6C\uAE00\uC5D0\uC11C")) parts.push({text: value});
+            if (readable(parts)) return parts;
+            if (!fallback.length || parts.some(part => part.text)) fallback = parts;
         }
-        return parts;
+        return fallback;
     };
-    const readable = parts => {
+    const measure = parts => {
         const text = parts.map(part => part.text || "").join("\n");
         let syllables = 0, finals = 0;
         for (const character of text) {
@@ -49,7 +55,12 @@
                 if (code % 28) finals++;
             }
         }
-        return syllables >= 50 && finals / syllables <= .8;
+        return {syllables, finals};
+    };
+    const readable = parts => {
+        const {syllables, finals} = measure(parts);
+        // Match _bkr_valid_prose and scrambled_hangul, including the minimum sample size.
+        return syllables >= 50 && (syllables < 200 || finals / syllables <= .8);
     };
     const refresh = root => {
         const button = root.querySelector("#nw") || [...root.querySelectorAll("button")].find(
@@ -104,10 +115,13 @@
             bubbles: true, cancelable: true}));
         return true;
     };
+    const visible = node => node && node.getClientRects().length &&
+        node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
     const sliderImage = async root => {
         const image = [...root.querySelectorAll("img,canvas")].find(node => {
             const box = node.getBoundingClientRect();
-            return box.width >= 200 && box.height >= 100;
+            return visible(node) && box.width >= 200 && box.height >= 100 &&
+                (node.tagName === "CANVAS" || node.naturalWidth > 0);
         });
         if (!image) return null;
         if (image.tagName === "CANVAS") return image.toDataURL("image/png");
@@ -143,6 +157,8 @@
         activeTaskId = task.id;
         if (task.done) return waitForNext(task.id);
         const deadline = Date.now() + 90000;
+        const unreadableGraceMs = 30000;
+        let unreadableSince = null;
         let seen = "", refreshes = 0, submissions = 0, lastSubmission = 0;
         while (Date.now() < deadline) {
             const parts = current();
@@ -156,10 +172,23 @@
                 return waitForNext(task.id);
             }
             const root = document.querySelector("[data-bk-puzzle]") ||
-                document.querySelector('main[role="status"]') || document.body;
-            const image = root.querySelector("[data-bk-puzzle-tap] img, #im");
-            const question = root.querySelector("[data-bk-puzzle-q], #q")?.textContent || "";
-            if (image?.src.startsWith("data:image/") && question && image.src !== seen) {
+                document.querySelector('main[role="status"]');
+            const image = root?.querySelector("[data-bk-puzzle-tap] img, #im");
+            const prompt = root?.querySelector("[data-bk-puzzle-q], #q");
+            const question = visible(prompt) && prompt.textContent.trim();
+            const symbols = visible(image) && image.naturalWidth > 0 &&
+                image.src?.startsWith("data:image/") && question;
+            const handle = root?.querySelector('button[aria-label^="\uC870\uAC01 \uBC00\uAE30"]');
+            const slider = visible(handle) && !handle.disabled && !symbols ? await sliderImage(root) : null;
+            // A leftover control or a previous submission is not evidence of a current picture.
+            if (!symbols && !slider) lastSubmission = 0;
+            // Count only continuous unreadable prose. Verification can replace the entire reader.
+            if (symbols || slider || !parts.some(part => part.text)) {
+                unreadableSince = null;
+            } else {
+                unreadableSince ??= Date.now();
+            }
+            if (symbols && image.src !== seen) {
                 seen = image.src;
                 const answer = await rpc({op: "solve", id: task.id, kind: "symbols",
                     question, image: image.src});
@@ -174,10 +203,8 @@
                     await rpc({op: "error", id: task.id, reason: "puzzle"});
                     return waitForNext(task.id);
                 }
-            } else if (root.querySelector('button[aria-label^="\uC870\uAC01 \uBC00\uAE30"]') &&
-                !lastSubmission) {
-                const data = await sliderImage(root);
-                const answer = data && await rpc({op: "solve", id: task.id, kind: "slider", image: data});
+            } else if (slider && !lastSubmission) {
+                const answer = await rpc({op: "solve", id: task.id, kind: "slider", image: slider});
                 if (answer && submitSlider(root, answer)) {
                     submissions++;
                     lastSubmission = Date.now();
@@ -194,9 +221,8 @@
                 refreshes++;
                 lastSubmission = 0;
                 await rpc({op: "status", id: task.id, value: "refreshed"});
-            } else if (parts.some(part => part.text) && !image && !lastSubmission &&
-                Date.now() > deadline - 85000) {
-                await rpc({op: "error", id: task.id, reason: "scrambled"});
+            } else if (unreadableSince !== null && Date.now() - unreadableSince >= unreadableGraceMs) {
+                await rpc({op: "error", id: task.id, reason: "scrambled", ...measure(parts)});
                 return waitForNext(task.id);
             }
             await pause(350);

@@ -388,6 +388,8 @@ class Browser:
         version = self._call("Browser.getVersion")
         self.version = re.sub(r"^.*?/", "", version.get("product") or "")
         self._user_agent = version.get("userAgent") or ""
+        if options.get("own_tabs_only"):
+            return  # A borrowed browser must never auto-attach to existing tabs.
         self._call("Target.setDiscoverTargets", {"discover": True})
         self._call("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": True,
                                             "flatten": True})
@@ -476,6 +478,8 @@ class Browser:
             self._closed_everything()
             return
         if method == "Target.attachedToTarget":
+            if self._options.get("own_tabs_only"):
+                return  # The caller attaches each newly created target explicitly.
             threading.Thread(target=self._attached, args=(params, session), name="noveldb-cdp-attach",
                              daemon=True).start()
             return

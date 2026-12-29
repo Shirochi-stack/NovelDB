@@ -89,16 +89,22 @@ class JobDispatcher:
         if widened:
             events.log(widened)
         output_dir = output_dir or job.output_dir or None
-        if job.engine == NPIA_NATIVE:
+        if job.engine == NPIA_NATIVE and not settings.sources.signed_in_browser:
             return self._npia_job(job.input, settings, self._auth, events, self._prompts, token, output_dir,
                                   browser=self._browser).run()
-        external = self._external_job(job.input, settings, job.source, events, token, output_dir)
+        url = job.input
+        if settings.sources.signed_in_browser and job.source == "npia" and "://" not in url:
+            from noveldb.core.npia.ids import novel_url
+
+            url = novel_url(url.rsplit(",", 1)[-1].strip())
+        external = self._external_job(url, settings, job.source, events, token, output_dir)
         # An Enter Browser window left open keeps the browser worker (and the profile) busy, so a
         # download would wait for it for ever. Close it: its sign-in is saved as it closes.
         release = getattr(getattr(self._browser, "_scraper", None), "release_login_browser", None)
-        if callable(release) and release():
+        if not settings.sources.signed_in_browser and callable(release) and release():
             events.log("Enter Browser was still open; closing it so the download can start.")
-        future = self._browser.submit(external.run, log=external._log)
+        submit = self._browser.submit_everyday if settings.sources.signed_in_browser else self._browser.submit
+        future = submit(external.run, log=external._log)
         while True:
             try:
                 return future.result(timeout=0.25)

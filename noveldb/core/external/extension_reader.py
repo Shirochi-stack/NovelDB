@@ -156,6 +156,12 @@ class ExtensionReaderWindow:
             if op == 'error':
                 if not task['event'].is_set():
                     task['error'] = str(message.get('reason') or 'timeout')[:50]
+                    if task['error'] == 'scrambled':
+                        count, finals = message.get('syllables'), message.get('finals')
+                        if isinstance(count, int) and isinstance(finals, int) and 0 <= finals <= count <= 4000000:
+                            detail = ('minimum 50' if count < 50 else
+                                      f'{finals / count:.1%} with a final consonant, threshold 80%')
+                            self.scraper.log(f'[BKR] Extracted {count} Korean syllables ({detail}).')
                     task['event'].set()
                 return {}
             if op == 'status':
@@ -232,6 +238,9 @@ class ExtensionReaderWindow:
             if time.monotonic() - started > 105:
                 self.last_error = 'Reader verification timed out.'
                 return None
+        return self._result(task)
+
+    def _result(self, task):
         reason = task['error']
         self.last_error = {
             'limited': self.scraper._BKR_LIMIT_MESSAGE,

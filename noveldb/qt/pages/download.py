@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from noveldb.core import paths
+from noveldb.core import browser_install, paths
 from noveldb.core.settings.model import NPIA, OUTPUT_FORMATS
 from noveldb.core.sources import BROWSER, detect_source, engine_for, input_url_and_range, split_inputs
 from noveldb.qt.context import AppContext
@@ -145,6 +145,11 @@ class DownloadPage(QWidget):
         self.regular_browser.setToolTip("Use installed Chrome with the selected app profile.")
         self.regular_browser.toggled.connect(lambda on: context.update_settings(
             lambda s: replace(s, sources=replace(s.sources, regular_browser=on))))
+        self.signed_in_browser = QCheckBox("Use everyday Chrome")
+        self.signed_in_browser.setToolTip("Overrides Use regular browser for downloads. "
+                                           "Uses your running Chrome session. Enable chrome://inspect/#remote-debugging.")
+        self.signed_in_browser.toggled.connect(lambda on: context.update_settings(
+            lambda s: replace(s, sources=replace(s.sources, signed_in_browser=on))))
         # Enter Browser profiles: each keeps its own sign-in sessions, so several accounts of one site
         # can stay signed in. Downloads use the profile selected here.
         # A menu button like Tools (a combo box's popup came up one row tall under the app's style).
@@ -160,7 +165,7 @@ class DownloadPage(QWidget):
         # The account each profile is signed in with appears once a download has seen it.
         self.profile_menu.aboutToShow.connect(self._refresh_profiles)
         context.hub.jobChanged.connect(self._profiles_after_job)
-        browser_row = flow(enter_browser, self.profile, self.regular_browser, spacing=10)
+        browser_row = flow(enter_browser, self.profile, self.regular_browser, self.signed_in_browser, spacing=10)
         # The run button sits with the box it acts on, not at the bottom of the page.
         self.download = QPushButton("Download")
         icons.set_icon(self.download, icons.DOWNLOAD)
@@ -183,6 +188,19 @@ class DownloadPage(QWidget):
         input_actions.addWidget(flow(paste, clear, tools, self.download, self.cart_button, self.upload))
         input_actions.addWidget(self.summary)
         input_actions.addWidget(browser_row)
+        self.chrome_status = QLabel()
+        self.chrome_status.setWordWrap(True)
+        open_setup = QPushButton("Open Chrome setup")
+        open_setup.clicked.connect(self._open_chrome_setup)
+        copy_setup = QPushButton("Copy Chrome setup address")
+        copy_setup.clicked.connect(lambda: QGuiApplication.clipboard().setText(browser_install.CHROME_SETUP_URL))
+        self.chrome_help = QWidget()
+        chrome_layout = QVBoxLayout(self.chrome_help)
+        chrome_layout.setContentsMargins(0, 0, 0, 0)
+        chrome_layout.addWidget(self.chrome_status)
+        chrome_layout.addWidget(flow(open_setup, copy_setup))
+        self.chrome_help.hide()
+        input_actions.addWidget(self.chrome_help)
         self.summary.hide()
 
         self.detected = QWidget()
@@ -440,7 +458,7 @@ class DownloadPage(QWidget):
 
     def _detect(self) -> None:
         lines = split_inputs(self.input.toPlainText())
-        engine_pref = self.context.settings.npia.engine
+        engine_pref = "browser" if self.context.settings.sources.signed_in_browser else self.context.settings.npia.engine
         self._lines = [(line, detect_source(line)) for line in lines]
         chips = []
         for line, source in self._lines[:40]:
@@ -522,6 +540,10 @@ class DownloadPage(QWidget):
         if not self.folder.hasFocus():
             self.folder.setText(s.output.output_dir)
         set_quietly(self.ask_each_time, s.output.ask_each_time)
+        set_quietly(self.signed_in_browser, s.sources.signed_in_browser)
+        self.regular_browser.setEnabled(not s.sources.signed_in_browser)
+        self.profile.setVisible(not s.sources.signed_in_browser)
+        self.enter_browser.setVisible(not s.sources.signed_in_browser)
         set_quietly(self.regular_browser, s.sources.regular_browser)
         self._update_download_button()
         self._show_profiles(s.sources.browser_profiles, s.sources.browser_profile)
@@ -777,8 +799,25 @@ class DownloadPage(QWidget):
         text = self.input.toPlainText().strip()
         return (not text or text == getattr(self, "_queued_text", None)) and len(self.context.cart) == 0
 
+    def _open_chrome_setup(self) -> None:
+        if not browser_install.open_chrome_setup():
+            self.chrome_status.setText(f"Could not open Chrome. Paste {browser_install.CHROME_SETUP_URL} "
+                                       "into your everyday Chrome address bar.")
+
     def _update_download_button(self) -> None:
         stop = self._stop_mode()
+        if self.context.settings.sources.signed_in_browser:
+            waiting = next((job.status for job in self.context.runner.running()
+                            if job.status.startswith("Waiting for Chrome")), "")
+            if waiting.startswith("Waiting for Chrome approval"):
+                self.chrome_status.setText(waiting)
+            else:
+                self.chrome_status.setText((waiting + NL if waiting else "") +
+                    "Download opens Chrome setup if needed. Check “Allow remote debugging "
+                    "for this browser instance”. Choose Allow when Chrome asks to connect.")
+            self.chrome_help.setVisible(bool(waiting) or not stop)
+        else:
+            self.chrome_help.hide()
         if stop != getattr(self, "_showing_stop", False):
             self._showing_stop = stop
             # Red Stop while downloads run, the primary Download button otherwise.

@@ -16072,6 +16072,8 @@ async (ids) => {
 
     def _npia_viewer_response(self, target, chapter_url, chapter_name, book_url=''):
         """Open a viewer page; the text of its viewer_data response, or None."""
+        from noveldb.core.external.browser_errors import TimeoutError as DriverTimeoutError
+
         chapter_id = self._npia_chapter_id(chapter_url)
         if not chapter_id:
             self.log(
@@ -16105,7 +16107,7 @@ async (ids) => {
                     # The modal is initially hidden during DOMContentLoaded.
                     try:
                         notice.first.wait_for(state="visible", timeout=2000)
-                    except PlaywrightTimeoutError:
+                    except (PlaywrightTimeoutError, DriverTimeoutError):
                         pass
                     else:
                         raise AccessBlockedError("Sign in to npia to read this chapter.")
@@ -24216,7 +24218,7 @@ async (items) => {
         "The episode's reader is showing a temporary verification limit. "
         "The book page may still open; retry the episode later.")
     _BKR_PICTURE_MESSAGE = 'Could not match the reader picture check.'
-    _BKR_SCRAMBLED_MESSAGE = 'The reader returned scrambled text without a recognized picture check.'
+    _BKR_SCRAMBLED_MESSAGE = 'The extracted text failed the chapter check.'
     _BKR_RESTART_READER_ERRORS = frozenset((
         'The hidden reader did not open the episode.',
         'The hidden reader browser closed unexpectedly.',
@@ -24646,6 +24648,7 @@ async (items) => {
 
     _bkr_window = None
     _bkr_extension_window = None
+    _bkr_reader_message = '[BKR] Reading episodes in the hidden browser without a debugging connection.'
     _bkr_extension_disabled = False
 
     def close_bkr_reader(self):
@@ -24878,6 +24881,16 @@ async (items) => {
                                  else f'Could not complete reader verification: {exc}')
         return False
 
+    def _new_bkr_extension_window(self):
+        from noveldb.core.external.extension_reader import ExtensionReaderWindow
+
+        return ExtensionReaderWindow(self)
+
+    def _new_bkr_window(self):
+        from noveldb.core.external.reader_window import ReaderWindow
+
+        return ReaderWindow(self)
+
     @timed_chapter
     def _bkr_parse_chapter(self, url, name, page=None):
         if not self._is_bkr(url):
@@ -24889,11 +24902,9 @@ async (items) => {
             return None
         if page is None and self._playwright:
             if not self._bkr_extension_disabled and self._bkr_extension_window is None:
-                from noveldb.core.external.extension_reader import ExtensionReaderWindow
-
                 try:
-                    self._bkr_extension_window = ExtensionReaderWindow(self)
-                    self.log('[BKR] Reading episodes in the hidden browser without a debugging connection.')
+                    self._bkr_extension_window = self._new_bkr_extension_window()
+                    self.log(self._bkr_reader_message)
                 except Exception as exc:
                     self._bkr_extension_disabled = True
                     self.log(f'[BKR] Hidden reader unavailable: {exc}')
@@ -24915,9 +24926,8 @@ async (items) => {
                 self.log(f'[BKR] {name}: {reason}')
                 return None
             if self._bkr_window is None:
-                from noveldb.core.external.reader_window import ReaderWindow
                 try:
-                    self._bkr_window = ReaderWindow(self)
+                    self._bkr_window = self._new_bkr_window()
                 except Exception as exc:
                     self.abort_reason = f'Could not open the BKR reader: {exc}'
                     self.log(self.abort_reason)
@@ -25826,7 +25836,7 @@ async (items) => {
     def _bkr_read_hidden_with_retries(self, window, url, name):
         """Refresh scrambled sessions; picture failures use configured chapter retries."""
         if window.last_error == self._BKR_SCRAMBLED_MESSAGE:
-            self.log('[BKR] Refreshing a scrambled reader before retrying.')
+            self.log('[BKR] Reloading the reader before retrying the chapter.')
             window.reset_fresh()
         if (window.last_error in self._BKR_RESTART_READER_ERRORS
                 and hasattr(window, 'restart')):
@@ -25845,15 +25855,13 @@ async (items) => {
         if not self._playwright or self._bkr_extension_disabled:
             return None
         from concurrent.futures import ThreadPoolExecutor, as_completed
-        from noveldb.core.external.extension_reader import ExtensionReaderWindow
-
         windows = self._bkr_extension_windows
         if self._bkr_extension_window is not None and not any(
                 window is self._bkr_extension_window for window in windows):
             windows.append(self._bkr_extension_window)
         while len(windows) < len(batch_info):
             try:
-                windows.append(ExtensionReaderWindow(self))
+                windows.append(self._new_bkr_extension_window())
             except Exception as exc:
                 self.log(f'[BKR] Could not prepare another hidden reader: {exc}')
                 break

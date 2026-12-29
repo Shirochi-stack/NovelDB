@@ -47,6 +47,7 @@ class ExternalJob(ExternalPipelineMixin):
     ) -> None:
         for name, value in external_values(settings, url, source, output_dir).items():
             setattr(self, name, value)
+        self.signed_in_browser = settings.sources.signed_in_browser
         self.events = events or JobEvents()
         self.cancel_token = cancel or CancelToken()
         self._msg_queue = MsgQueueAdapter(self.events)
@@ -82,6 +83,12 @@ class ExternalJob(ExternalPipelineMixin):
 
     def run(self, scraper) -> dict:
         """Fetch and download the book with `scraper` (call on the browser worker thread)."""
+        if self.signed_in_browser:
+            from noveldb.core.external.everyday_chrome import EverydayScraper
+
+            if not isinstance(scraper, EverydayScraper):
+                raise RuntimeError("Everyday Chrome is required for this download.")
+            scraper._stop_requested = self.cancel_token.cancelled
         self._scraper = scraper
         # The Enter Browser profile selected when this job started: its sign-in sessions are used.
         switch = getattr(scraper, "use_profile", None)
@@ -100,7 +107,16 @@ class ExternalJob(ExternalPipelineMixin):
             # The dialog started its browser when it created the scraper; the shared one is
             # created lazily by the browser worker, so the first generic-site job starts it here.
             url = self._url_var.get()
-            if needs_browser_start(scraper, url):
+            if self.signed_in_browser:
+                try:
+                    scraper.start(status=self.events.status)
+                except RuntimeError:
+                    if self.cancel_token.cancelled:
+                        return {"cancelled": True}
+                    raise
+                if self.cancel_token.cancelled:
+                    return {"cancelled": True}
+            elif needs_browser_start(scraper, url):
                 scraper.prepare_download_browser()
                 scraper.start()
             interval, interval_max = self._get_interval_range()
