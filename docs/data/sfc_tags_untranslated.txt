@@ -1,0 +1,41 @@
+0|||测试|||Test
+1|||三年血赚|||Worth the Three-Year Wait
+2|||神作但更新慢|||Masterpiece Slow Updates
+3|||等个几年吧|||Wait a Few Years
+4|||文艺风格|||Literary Style
+5|||箱傲天|||Box Aotian
+6|||天降之物|||Heaven's Gift
+7|||CP智伊|||CP Zhiyi
+8|||穿越战斗|||Transmigration Battles
+9|||青春喜剧|||Youth Comedy
+10|||有潜力的书|||Promising Novel
+11|||特殊|||Special
+12|||换个封面|||Needs New Cover
+13|||幸福守护|||Protecting Happiness
+14|||新手上路|||New Author
+15|||易翻车|||Prone to Failure
+16|||处女作|||Debut Work
+17|||鬼畜神作|||Kichiku Masterpiece
+18|||鬼畜震源地|||Kichiku Epicenter
+19|||鬼畜你个毛线啊|||Not Kichiku At All
+20|||设定好M|||Masochistic Setting
+21|||逗比的副作用|||Goofball Side Effects
+22|||异世绅士风|||Otherworld Gentleman Style
+23|||外骨骼|||Exoskeleton
+24|||gal格式|||Galgame Format
+25|||不死剧续作|||Immortal Drama Sequel
+26|||自带反甲振奋|||Reverse Armor Boost
+27|||长不大吃奶|||Never Grows Up
+28|||智斗流|||Battle of Wits
+29|||末日流浪|||Apocalypse Wandering
+30|||病娇未婚妻|||Yandere Fiancée
+31|||神烦少年|||Annoying Boy
+32|||要加油|||Keep Going
+33|||衔尾蛇|||Ouroboros
+34|||各种虐|||Angst
+35|||女朋友的味道|||Girlfriend Vibes
+36|||腹黑的夏祈|||Scheming Xia Qi
+37|||正宫倪娜娜|||Main Wife Ni Nana
+38|||土豪少女|||Rich Girl
+39|||艹猫|||Cat Lover
+40|||终极段子手|||Ultimate Joker
